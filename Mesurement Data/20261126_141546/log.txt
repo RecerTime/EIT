@@ -1,0 +1,61 @@
+Set log path to "C:/Users/hugo/OneDrive - Uppsala universitet/EIT/Mesurement Data"
+Modbus serial connected on COM5 @ 1000000
+Analog Discovery SDK ver:b'3.25.1'
+Analog Discovery device has been opened
+Analog Discovery device has been reset
+Analog Discovery status (single): fs=250000.00 Hz, samples=16384, buffer=16384, coherent_freqs=[473.02, 1022.34, 4974.37, 9979.25]
+Wavegen configured (stepped funcSine, cold switch): amp=0.6 V, offset=0.0 V, n_averages=2
+Measurement error: Modbus Error: [Input/Output] No response received after 3 retries, continue with next request
+Traceback (most recent call last):
+  File "c:\Users\hugo\OneDrive - Uppsala universitet\EIT\hostpc\control.py", line 190, in start_measurement
+    self.modbus.CrossPointReset(addr)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "c:\Users\hugo\OneDrive - Uppsala universitet\EIT\hostpc\ModbusManager.py", line 68, in CrossPointReset
+    result = self.client.write_register(0x0000, 0xFFFF, device_id=addr)
+  File "C:\Users\hugo\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\pymodbus\client\mixin.py", line 217, in write_register
+    return self.execute(
+           ~~~~~~~~~~~~^
+        no_response_expected,
+        ^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+        ),
+        ^^
+    )
+    ^
+  File "C:\Users\hugo\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\pymodbus\client\base.py", line 189, in execute
+    return self.transaction.sync_execute(no_response_expected, request)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\hugo\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\pymodbus\transaction\transaction.py", line 180, in sync_execute
+    raise self._io_exception_from_request(txt, request)
+pymodbus.exceptions.ModbusIOException: Modbus Error: [Input/Output] No response received after 3 retries, continue with next request
+
+[1/1344 (0%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 1/28 (Meas+ 14, Meas- 15)
+[2/1344 (0%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 2/28 (Meas+ 15, Meas- 16)
+[3/1344 (0%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 3/28 (Meas+ 16, Meas- 29)
+[4/1344 (0%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 4/28 (Meas+ 29, Meas- 30)
+[5/1344 (0%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 5/28 (Meas+ 30, Meas- 31)
+[6/1344 (0%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 6/28 (Meas+ 31, Meas- 32)
+[7/1344 (0%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 7/28 (Meas+ 32, Meas- 45)
+[8/1344 (0%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 8/28 (Meas+ 45, Meas- 46)
+[9/1344 (0%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 9/28 (Meas+ 46, Meas- 47)
+[10/1344 (0%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 10/28 (Meas+ 47, Meas- 48)
+[11/1344 (0%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 11/28 (Meas+ 48, Meas- 61)
+[12/1344 (0%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 12/28 (Meas+ 61, Meas- 62)
+[13/1344 (0%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 13/28 (Meas+ 62, Meas- 63)
+[14/1344 (1%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 14/28 (Meas+ 63, Meas- 64)
+[15/1344 (1%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 15/28 (Meas+ 12, Meas- 25)
+[16/1344 (1%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 16/28 (Meas+ 25, Meas- 26)
+[17/1344 (1%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 17/28 (Meas+ 26, Meas- 27)
+[18/1344 (1%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 18/28 (Meas+ 27, Meas- 28)
+[19/1344 (1%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 19/28 (Meas+ 28, Meas- 41)
+[20/1344 (1%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 20/28 (Meas+ 41, Meas- 42)
+[21/1344 (1%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 21/28 (Meas+ 42, Meas- 43)
+[22/1344 (1%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 22/28 (Meas+ 43, Meas- 44)
+[23/1344 (1%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 23/28 (Meas+ 44, Meas- 57)
+[24/1344 (1%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 24/28 (Meas+ 57, Meas- 58)
+[25/1344 (1%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 25/28 (Meas+ 58, Meas- 59)
+[26/1344 (1%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 26/28 (Meas+ 59, Meas- 60)
+[27/1344 (2%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 27/28 (Meas+ 60, Meas- 9)
+[28/1344 (2%)] Stim 1/48 (Inj+ 13, Inj- 11) | Pair 28/28 (Meas+ 9, Meas- 10)
+[29/1344 (2%)] Stim 2/48 (Inj+ 14, Inj- 12) | Pair 1/28 (Meas+ 15, Meas- 16)
+[30/1344 (2%)] Stim 2/48 (Inj+ 14, Inj- 12) | Pair 2/28 (Meas+ 16, Meas- 29)

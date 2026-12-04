@@ -1,0 +1,43 @@
+# ==============================================================================
+# EIDORS Folders & Archives
+# ==============================================================================
+/eidors-v3.12-ng/
+eidors*/
+/Reconstruction/Eidors/
+
+# ==============================================================================
+# Caches (MATLAB / EIDORS / Mesh / Python / Jupyter)
+# ==============================================================================
+**/mesh_cache/
+**/cache/
+/Forearm_Reconstruction/forearm_fmdl.mat
+
+__pycache__/
+*.py[codz]
+*$py.class
+.cache/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.ipynb_checkpoints/
+
+# MATLAB autosave & codegen caches
+*.asv
+*.m~
+slprj/
+codegen/
+
+# ==============================================================================
+# Results Directories & Results Files
+# ==============================================================================
+**/results/
+*results*.mat
+*results*.csv
+*_results.*
+*_metrics.mat
+best_*.mat
+shared_acq_forward.mat
+
+# Keep Fusion 360 add-in/script manifests tracked (overrides Python *.manifest exclude)
+!Forearm_Reconstruction/tools/**/*.manifest

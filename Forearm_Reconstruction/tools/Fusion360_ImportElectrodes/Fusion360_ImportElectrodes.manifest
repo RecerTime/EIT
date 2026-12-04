@@ -1,0 +1,10 @@
+{
+	"autodeskProduct":	"Fusion360",
+	"type":	"script",
+	"author":	"Antigravity EIT Research Team",
+	"description":	{
+		"":	"Reads an EIT 64-electrode configuration CSV and generates 3D solid electrode bodies oriented along surface normals, color-coded by measurement board."
+	},
+	"supportedOS":	"windows|mac",
+	"editEnabled":	true
+}

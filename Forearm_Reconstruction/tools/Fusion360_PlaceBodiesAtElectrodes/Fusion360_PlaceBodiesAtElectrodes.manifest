@@ -1,0 +1,10 @@
+{
+	"autodeskProduct":	"Fusion360",
+	"type":	"script",
+	"author":	"Antigravity EIT Research Team",
+	"description":	{
+		"":	"Copies selected bodies to every electrode position of an EIT configuration CSV, oriented along the electrode normals, with normal offset, spin and flip (mirror) options."
+	},
+	"supportedOS":	"windows|mac",
+	"editEnabled":	true
+}

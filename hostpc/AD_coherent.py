@@ -1,0 +1,386 @@
+import cmath
+import math
+import statistics
+import time
+from ctypes import byref, c_bool, c_double, c_int, c_ubyte, cdll, create_string_buffer, sizeof
+
+import numpy as np
+from dwfconstants import (
+    AnalogOutNodeCarrier,
+    DwfAnalogOutIdleOffset,
+    DwfParamOnClose,
+    DwfStateDone,
+    acqmodeRecord,
+    acqmodeSingle,
+    funcSine,
+    trigsrcNone,
+)
+from PyQt6.QtCore import QObject, pyqtSignal
+from scipy import signal
+
+ACQ_TIMEOUT = 2.0  # Single-frame acquisition timeout (s)
+
+# Hard hardware-safety & physics operating bounds
+MAX_WAVE_AMP_V = 0.6      # Matches XTR305 1 mA/V -> <= 0.6 mA_pk total current limit
+MAX_FREQ_HZ = 10_000.0    # Stay within the alpha-dispersion regime (<= 10 kHz)
+DEFAULT_SAMPLE_RATE_HZ = 1_000_000#250_000.0
+DEFAULT_N_SAMPLES = 16384
+# Exact DFT bin indices at 250 kS/s / 16384 pts (df = 15.258789 Hz),
+# chosen >= 20 Hz away from all 50 Hz mains harmonics and <= 10 kHz:
+#   31 -> 473.02 Hz, 67 -> 1022.34 Hz, 326 -> 4974.37 Hz, 654 -> 9979.25 Hz
+DEFAULT_COHERENT_BINS = (31, 67, 326, 654)
+
+
+def snap_to_coherent_freq(freq_hz, sample_rate=DEFAULT_SAMPLE_RATE_HZ, n_samples=DEFAULT_N_SAMPLES, max_freq_hz=MAX_FREQ_HZ):
+    """Snap a requested frequency (Hz) to an exact integer-cycle DFT bin within (0, min(max_freq_hz, fs/2))."""
+    if freq_hz <= 0 or freq_hz > max_freq_hz:
+        raise ValueError(f"Requested frequency {freq_hz} Hz is outside allowed (0, {max_freq_hz}] Hz range.")
+    df = float(sample_rate) / int(n_samples)
+    max_bin = min(int(math.floor(max_freq_hz / df)), (int(n_samples) // 2) - 1)
+    if max_bin < 1:
+        raise ValueError("Sample rate / buffer length cannot fit any positive coherent frequency bin.")
+    bin_idx = max(1, min(max_bin, int(round(float(freq_hz) / df))))
+    return bin_idx * df
+
+
+def build_default_coherent_freqs(sample_rate=DEFAULT_SAMPLE_RATE_HZ, n_samples=DEFAULT_N_SAMPLES):
+    """Return the default 4 integer-cycle coherent frequencies in the alpha-dispersion band."""
+    df = float(sample_rate) / int(n_samples)
+    freqs = [k * df for k in DEFAULT_COHERENT_BINS]
+    for f in freqs:
+        if f <= 0 or f > MAX_FREQ_HZ or f >= 0.5 * sample_rate:
+            raise ValueError(f"Default coherent frequency {f} Hz exceeds hardware limits.")
+    return freqs
+
+
+class Qad(QObject):
+    """Coherent stepped-sine fork of AD.Qad.
+
+    Improvements over AD.py within the <= 0.6 mA_pk and <= 10 kHz hardware bounds:
+      1. Stepped single-tone hardware sine (funcSine at full wave_amp <= 0.6 V, giving
+         4x/+12 dB higher per-tone current without exceeding the 0.6 mA_pk matrix limit),
+         paired with coherent bin-locked frequencies over a 65.536 ms window (250 kS/s,
+         16384 samples) and phase-aligned complex multi-shot averaging.
+      2. Explicit cold switching (AWG off between channel moves), mux & VCCS/electrode
+         double-layer settling delays before sampling, synchronous acqmodeSingle frames
+         (zero turn-on transient inside the DFT window), and DC mean subtraction before
+         windowed DFT/DLIA demodulation.
+    """
+
+    sig_msg = pyqtSignal(str)
+
+    def __init__(
+        self,
+        channel=0,
+        sample_rate=DEFAULT_SAMPLE_RATE_HZ,
+        n_samples=DEFAULT_N_SAMPLES,
+        v_range=5.0,
+        v_range2=5.0,
+        wave_amp=0.6,
+        wave_offset=0.0,
+        freqs=None,
+        snap_coherent=True,
+        mux_settle_s=0.003,
+        tone_settle_s=0.006,
+        min_settle_cycles=3.0,
+        n_averages=2,
+        dwf_lib=None,
+        parent=None,
+    ):
+        super(Qad, self).__init__(parent)
+
+        if wave_amp <= 0 or wave_amp > MAX_WAVE_AMP_V:
+            raise ValueError(
+                f"wave_amp={wave_amp} V violates hardware limit (0, {MAX_WAVE_AMP_V}] V (<= {MAX_WAVE_AMP_V} mA_pk)."
+            )
+        if sample_rate <= 0 or n_samples < 64:
+            raise ValueError("sample_rate must be positive and n_samples >= 64.")
+        if n_averages < 1:
+            raise ValueError("n_averages must be >= 1.")
+
+        self.dwf = dwf_lib if dwf_lib is not None else cdll.LoadLibrary('dwf.dll')
+        self.hdwf = c_int()
+        self.channel = int(channel)        # Measurement channel: 0->1+, 1->2+; reference is 1-channel
+        self.sample_rate = float(sample_rate)
+        self.n_samples = int(n_samples)
+        self.v_range = float(v_range)      # AD3 channel peak-to-peak range setting (5.0 -> +/-2.5 V)
+        self.v_range2 = float(v_range2)
+        self.wave_amp = float(wave_amp)
+        self.wave_offset = float(wave_offset)
+        self.snap_coherent = bool(snap_coherent)
+        self.mux_settle_s = max(0.0, float(mux_settle_s))
+        self.tone_settle_s = max(0.0, float(tone_settle_s))
+        self.min_settle_cycles = max(0.0, float(min_settle_cycles))
+        self.n_averages = int(n_averages)
+
+        self._requested_freqs = None if freqs is None else [float(f) for f in freqs]
+        self.exc_freqs = self._resolve_freqs(self._requested_freqs, self.sample_rate, self.n_samples)
+        self.exc_fs = self.sample_rate
+        self.exc_n = self.n_samples
+        self._use_single_mode = True
+        self._last_data = {0: None, 1: None}
+
+    def _resolve_freqs(self, req_freqs, sample_rate, n_samples):
+        if req_freqs is None:
+            resolved = build_default_coherent_freqs(sample_rate, n_samples)
+        else:
+            if len(req_freqs) == 0:
+                raise ValueError("freqs must contain at least one frequency.")
+            resolved = []
+            for f in req_freqs:
+                if f <= 0 or f > MAX_FREQ_HZ:
+                    raise ValueError(
+                        f"Frequency {f} Hz violates alpha-dispersion limit (0, {MAX_FREQ_HZ}] Hz."
+                    )
+                if self.snap_coherent:
+                    resolved.append(snap_to_coherent_freq(f, sample_rate, n_samples, MAX_FREQ_HZ))
+                else:
+                    resolved.append(float(f))
+        return resolved
+
+    @property
+    def is_initialized(self):
+        return self.hdwf.value != 0
+
+    def adinit(self):
+        version = create_string_buffer(16)
+        self.dwf.FDwfGetVersion(version)
+        self.log('Analog Discovery SDK ver:' + str(version.value))
+        self.dwf.FDwfParamSet(DwfParamOnClose, c_int(0))  # 0 = run, 1 = stop, 2 = shutdown
+        self.dwf.FDwfDeviceOpen(c_int(-1), byref(self.hdwf))
+        if self.hdwf.value == 0:
+            raise RuntimeError('Failed to open Analog Discovery device')
+        self.log('Analog Discovery device has been opened')
+
+        self.dwf.FDwfDeviceAutoConfigureSet(self.hdwf, c_int(0))  # Disable auto-configure
+        self.dwf.FDwfAnalogInReset(self.hdwf)
+        self.log('Analog Discovery device has been reset')
+
+        self.dwf.FDwfAnalogInFrequencySet(self.hdwf, c_double(self.sample_rate))
+        actual_fs = c_double()
+        self.dwf.FDwfAnalogInFrequencyGet(self.hdwf, byref(actual_fs))
+        if actual_fs.value > 0:
+            self.sample_rate = float(actual_fs.value)
+            self.exc_fs = self.sample_rate
+            self.exc_freqs = self._resolve_freqs(self._requested_freqs, self.sample_rate, self.n_samples)
+
+        buf_min, buf_max = c_int(), c_int()
+        self.dwf.FDwfAnalogInBufferSizeInfo(self.hdwf, byref(buf_min), byref(buf_max))
+        self._use_single_mode = self.n_samples <= buf_max.value
+        scope_buf = self.n_samples if self._use_single_mode else buf_max.value
+        self.dwf.FDwfAnalogInBufferSizeSet(self.hdwf, c_int(scope_buf))
+
+        self.dwf.FDwfAnalogInChannelEnableSet(self.hdwf, c_int(0), c_bool(True))
+        self.dwf.FDwfAnalogInChannelEnableSet(self.hdwf, c_int(1), c_bool(True))
+        self.dwf.FDwfAnalogInChannelRangeSet(self.hdwf, c_int(self.channel), c_double(self.v_range))
+        self.dwf.FDwfAnalogInChannelRangeSet(self.hdwf, c_int(1 - self.channel), c_double(self.v_range2))
+
+        if self._use_single_mode:
+            self.dwf.FDwfAnalogInAcquisitionModeSet(self.hdwf, acqmodeSingle)
+            self.dwf.FDwfAnalogInTriggerSourceSet(self.hdwf, trigsrcNone)
+            self.dwf.FDwfAnalogInTriggerPositionSet(self.hdwf, c_double(0.0))
+        else:
+            self.dwf.FDwfAnalogInAcquisitionModeSet(self.hdwf, acqmodeRecord)
+            self.dwf.FDwfAnalogInRecordLengthSet(self.hdwf, c_double(self.n_samples / self.sample_rate))
+            self.dwf.FDwfAnalogInTriggerSourceSet(self.hdwf, trigsrcNone)
+            self.dwf.FDwfAnalogInTriggerAutoTimeoutSet(self.hdwf, c_double(0.0))
+
+        mode_str = 'single' if self._use_single_mode else 'record'
+        self.log(
+            f'Analog Discovery status ({mode_str}): fs={self.sample_rate:.2f} Hz, '
+            f'samples={self.n_samples}, buffer={scope_buf}, coherent_freqs={[round(f, 2) for f in self.exc_freqs]}'
+        )
+
+        # Configure AWG1 for stepped pure hardware sine waves (keeps peak output <= wave_amp <= 0.6 V),
+        # starting stopped at idle offset so crosspoint switching happens cold.
+        ch = c_int(0)
+        self.dwf.FDwfAnalogOutReset(self.hdwf, ch)
+        self.dwf.FDwfAnalogOutNodeEnableSet(self.hdwf, ch, AnalogOutNodeCarrier, c_bool(True))
+        self.dwf.FDwfAnalogOutNodeFunctionSet(self.hdwf, ch, AnalogOutNodeCarrier, funcSine)
+        self.dwf.FDwfAnalogOutNodeFrequencySet(self.hdwf, ch, AnalogOutNodeCarrier, c_double(self.exc_freqs[0]))
+        self.dwf.FDwfAnalogOutNodeAmplitudeSet(self.hdwf, ch, AnalogOutNodeCarrier, c_double(self.wave_amp))
+        self.dwf.FDwfAnalogOutNodeOffsetSet(self.hdwf, ch, AnalogOutNodeCarrier, c_double(self.wave_offset))
+        self.dwf.FDwfAnalogOutRunSet(self.hdwf, ch, c_double(0.0))
+        self.dwf.FDwfAnalogOutTriggerSourceSet(self.hdwf, ch, trigsrcNone)
+        self.dwf.FDwfAnalogOutIdleSet(self.hdwf, ch, DwfAnalogOutIdleOffset)
+        self.dwf.FDwfAnalogOutConfigure(self.hdwf, ch, c_bool(False))
+        self.log(
+            f'Wavegen configured (stepped funcSine, cold switch): amp={self.wave_amp} V, '
+            f'offset={self.wave_offset} V, n_averages={self.n_averages}'
+        )
+
+    def addeinit(self):
+        if self.hdwf.value != 0:
+            self.dwf.FDwfAnalogOutConfigure(self.hdwf, c_int(0), c_bool(False))
+        self.dwf.FDwfDeviceCloseAll()
+        self.hdwf = c_int(0)
+        self.log('Analog Discovery device has been closed')
+
+    def _set_awg_tone(self, freq_hz):
+        ch = c_int(0)
+        self.dwf.FDwfAnalogOutNodeFrequencySet(self.hdwf, ch, AnalogOutNodeCarrier, c_double(float(freq_hz)))
+        self.dwf.FDwfAnalogOutConfigure(self.hdwf, ch, c_bool(True))
+        settle = max(self.tone_settle_s, self.min_settle_cycles / float(freq_hz))
+        if settle > 0:
+            time.sleep(settle)
+
+    def _stop_awg(self):
+        self.dwf.FDwfAnalogOutConfigure(self.hdwf, c_int(0), c_bool(False))
+
+    def _acquire_single_frame(self):
+        """Capture one synchronous dual-channel frame of length self.n_samples (AWG assumed settled)."""
+        sts = c_ubyte()
+        self.dwf.FDwfAnalogInConfigure(self.hdwf, c_int(0), c_int(1))
+        t0 = time.time()
+
+        if self._use_single_mode:
+            while True:
+                self.dwf.FDwfAnalogInStatus(self.hdwf, c_int(1), byref(sts))
+                if sts.value == DwfStateDone.value:
+                    break
+                if time.time() - t0 > ACQ_TIMEOUT:
+                    raise TimeoutError('Analog Discovery single-mode acquisition timeout')
+                time.sleep(0.0005)
+            buf0 = (c_double * self.n_samples)()
+            buf1 = (c_double * self.n_samples)()
+            self.dwf.FDwfAnalogInStatusData(self.hdwf, c_int(0), buf0, c_int(self.n_samples))
+            self.dwf.FDwfAnalogInStatusData(self.hdwf, c_int(1), buf1, c_int(self.n_samples))
+        else:
+            buf0 = (c_double * self.n_samples)()
+            buf1 = (c_double * self.n_samples)()
+            received = 0
+            c_avail, c_lost, c_corrupt = c_int(), c_int(), c_int()
+            while received < self.n_samples:
+                self.dwf.FDwfAnalogInStatus(self.hdwf, c_int(1), byref(sts))
+                self.dwf.FDwfAnalogInStatusRecord(self.hdwf, byref(c_avail), byref(c_lost), byref(c_corrupt))
+                if c_lost.value or c_corrupt.value:
+                    self.log(f'Scope record lost={c_lost.value} corrupt={c_corrupt.value}')
+                if c_avail.value > 0:
+                    k = min(c_avail.value, self.n_samples - received)
+                    if k > 0:
+                        self.dwf.FDwfAnalogInStatusData2(
+                            self.hdwf, c_int(0), byref(buf0, received * sizeof(c_double)), c_int(0), c_int(k)
+                        )
+                        self.dwf.FDwfAnalogInStatusData2(
+                            self.hdwf, c_int(1), byref(buf1, received * sizeof(c_double)), c_int(0), c_int(k)
+                        )
+                        received += k
+                if received >= self.n_samples:
+                    break
+                if time.time() - t0 > ACQ_TIMEOUT:
+                    raise TimeoutError('Analog Discovery record-mode acquisition timeout')
+                time.sleep(0.0005)
+
+        self._last_data[0] = list(buf0)
+        self._last_data[1] = list(buf1)
+
+    def adsingleAcquisition(self, freq_hz=None):
+        """Acquire one settled single-tone frame (cold-started and stopped afterward) into self._last_data."""
+        tone = self.exc_freqs[0] if freq_hz is None else float(freq_hz)
+        if tone <= 0 or tone > MAX_FREQ_HZ:
+            raise ValueError(f"Frequency {tone} Hz violates alpha-dispersion limit (0, {MAX_FREQ_HZ}] Hz.")
+        if self.mux_settle_s > 0:
+            time.sleep(self.mux_settle_s)
+        try:
+            self._set_awg_tone(tone)
+            self._acquire_single_frame()
+        finally:
+            self._stop_awg()
+
+    def adgetResult(self, freqs=None, method='dft', window='blackmanharris'):
+        """Acquire stepped single-tone coherent measurements across freqs and return flat list:
+        [freq0, rms0, ref0, phase0, freq1, rms1, ref1, phase1, ...].
+        Always stops the AWG before returning so switching boards switch cold."""
+        target_freqs = self.exc_freqs if freqs is None else self._resolve_freqs(
+            [float(f) for f in freqs], self.sample_rate, self.n_samples
+        )
+        inv_sqrt2 = 1.0 / math.sqrt(2.0)
+        row = []
+
+        if self.mux_settle_s > 0:
+            time.sleep(self.mux_settle_s)
+
+        try:
+            for f_hz in target_freqs:
+                self._set_awg_tone(f_hz)
+                z_meas_sum = 0.0j
+                amp_ref_sum = 0.0
+                for _ in range(self.n_averages):
+                    self._acquire_single_frame()
+                    _, amp_m, amp_r, ph_deg = self.calcPhaseDiff([f_hz], method=method, window=window)
+                    z_meas_sum += float(amp_m[0]) * cmath.exp(1j * math.radians(float(ph_deg[0])))
+                    amp_ref_sum += float(amp_r[0])
+
+                z_mean = z_meas_sum / self.n_averages
+                amp_r_mean = amp_ref_sum / self.n_averages
+                rm = abs(z_mean) * inv_sqrt2
+                rr = amp_r_mean * inv_sqrt2
+                ph = ((math.degrees(cmath.phase(z_mean)) + 180.0) % 360.0) - 180.0
+                row.extend([float(f_hz), float(rm), float(rr), float(ph)])
+        finally:
+            self._stop_awg()
+
+        return row
+
+    def calcDLIA(self, data, freqs, fs=None, sos=None, order=4, fc=15.0, remove_dc=True):
+        """Digital lock-in amplifier with optional DC subtraction: returns (freq, amp, phi_deg)."""
+        fs = self.sample_rate if fs is None else fs
+        data = np.asarray(data, dtype=float).ravel()
+        if remove_dc and data.size > 0:
+            data = data - np.mean(data)
+        freq = np.atleast_1d(np.asarray(freqs, dtype=float)).ravel()
+        if np.any(freq <= 0) or np.any(freq >= fs / 2):
+            self.log('calcDLIA: some frequencies are outside (0, fs/2)')
+        if sos is None:
+            sos = signal.butter(order, fc, fs=fs, output='sos')
+
+        w = 2 * np.pi * freq[:, None] * (np.arange(data.size) / fs)[None, :]
+        X = signal.sosfilt(sos, data * np.cos(w), axis=-1)[:, -1]
+        Y = signal.sosfilt(sos, data * np.sin(w), axis=-1)[:, -1]
+        amp = 2 * np.hypot(X, Y)
+        phi = np.degrees(np.arctan2(X, Y))
+        return freq, amp, phi
+
+    def calcWindowedDFT(self, data, freqs, fs=None, window='blackmanharris', remove_dc=True):
+        """DC-subtracted windowed DFT correlation integral: returns (freq, amp, phi_deg)."""
+        fs = self.sample_rate if fs is None else fs
+        data = np.asarray(data, dtype=float).ravel()
+        if remove_dc and data.size > 0:
+            data = data - np.mean(data)
+        freq = np.atleast_1d(np.asarray(freqs, dtype=float)).ravel()
+        if np.any(freq <= 0) or np.any(freq >= fs / 2):
+            self.log('calcWindowedDFT: some frequencies are outside (0, fs/2)')
+        n = data.size
+        w = np.ones(n) if window in (None, 'rect') else signal.get_window(window, n)
+        wn = w / w.sum()
+
+        ang = 2 * np.pi * freq[:, None] * (np.arange(n) / fs)[None, :]
+        X = (wn[None, :] * data[None, :] * np.cos(ang)).sum(axis=-1)
+        Y = (wn[None, :] * data[None, :] * np.sin(ang)).sum(axis=-1)
+        amp = 2 * np.hypot(X, Y)
+        phi = np.degrees(np.arctan2(X, Y))
+        return freq, amp, phi
+
+    def calcPhaseDiff(self, freqs, fs=None, method='dft', window='blackmanharris', remove_dc=True):
+        """Return (freq, amp_m, amp_r, phase_diff_deg) from self._last_data."""
+        data_meas = self._last_data[self.channel]
+        data_ref = self._last_data[1 - self.channel]
+        if method == 'dft':
+            freq, amp_m, phi_m = self.calcWindowedDFT(data_meas, freqs, fs=fs, window=window, remove_dc=remove_dc)
+            _, amp_r, phi_r = self.calcWindowedDFT(data_ref, freqs, fs=fs, window=window, remove_dc=remove_dc)
+        elif method == 'dlia':
+            freq, amp_m, phi_m = self.calcDLIA(data_meas, freqs, fs=fs, remove_dc=remove_dc)
+            _, amp_r, phi_r = self.calcDLIA(data_ref, freqs, fs=fs, remove_dc=remove_dc)
+        else:
+            raise ValueError(f'unknown method: {method}')
+        phase_diff = ((phi_m - phi_r + 180) % 360) - 180
+        return freq, amp_m, amp_r, phase_diff
+
+    def calcRMS(self, data):
+        dcbias = statistics.mean(data)
+        temp = [x - dcbias for x in data]
+        sum_of_squares = sum(x ** 2 for x in temp)
+        return math.sqrt(sum_of_squares / len(temp))
+
+    def log(self, msg):
+        self.sig_msg.emit(msg)
