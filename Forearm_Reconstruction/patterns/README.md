@@ -41,7 +41,7 @@ This directory contains the **canonical, high-SNR ground-truth stimulation and m
 ### 1. In Host PC Hardware Software (`hostpc/control.py`)
 ```python
 control = Control(logger)
-control.csv_measuremet("Forearm_Reconstruction/patterns/pattern_c9_comb_diag_diam.csv")
+control.csv_measurement("Forearm_Reconstruction/patterns/pattern_c9_comb_diag_diam.csv")
 ```
 
 ### 2. In MATLAB / EIDORS Simulation & Reconstruction

@@ -1,6 +1,6 @@
 # Hardware Measurement Session `20261126_145324` (`AD_coherent`, No Amplifier) — Evaluation & Comparison
 
-**Raw Data:** [`Mesurement Data/20261126_145324/data.csv`](../../../Mesurement%20Data/20261126_145324/data.csv) (`1,344` rows, `48` diagonal stimulations × `28` pairs)  
+**Raw Data:** [`Measurement Data/20261126_145324/data.csv`](../../../Measurement%20Data/20261126_145324/data.csv) (`1,344` rows, `48` diagonal stimulations × `28` pairs)  
 **Pattern:** `pattern_c2_diagonal_filtered_renumbered.csv`  
 **Frequencies (`AD_coherent.py`):** `473.02, 1022.34, 4974.37, 9979.25 Hz`  
 **Pipeline Used:** Exact `C2_T1_lg64_db35_GN3` + Track 2 de-skewed permittivity (`reconstruct_from_measurement_csv.m`).

@@ -1,6 +1,6 @@
 # Hardware Measurement Session `20261126_143444` — Evaluation & Comparison vs. `20261124_115523`
 
-**Raw Data:** [`Mesurement Data/20261126_143444/data.csv`](../../../Mesurement%20Data/20261126_143444/data.csv) (`1,344` rows, `48` diagonal stimulations × `28` pairs)  
+**Raw Data:** [`Measurement Data/20261126_143444/data.csv`](../../../Measurement%20Data/20261126_143444/data.csv) (`1,344` rows, `48` diagonal stimulations × `28` pairs)  
 **Pattern:** `pattern_c2_diagonal_filtered_renumbered.csv`  
 **Frequencies (`AD_coherent.py`):** `473.02, 1022.34, 4974.37, 9979.25 Hz`  
 **Hardware Change Tested:** `~5×` analog amplifier connected to the measurement signal path only (not `ref`), paired with `AD_coherent.py`.  
