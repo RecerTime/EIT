@@ -32,6 +32,20 @@ class Qad(QObject):
         self.wave_offset = wave_offset
         self._exc, self.exc_fs, self.exc_n, self.exc_freqs = self._load_excitation()
         self._last_data = {0: None, 1: None}  # Dual-channel data from the most recent acquisition
+        self.last_timing = self._empty_timing()
+
+    @staticmethod
+    def _empty_timing():
+        return {
+            'ad_total_s': 0.0,
+            'mux_settle_s': 0.0,
+            'awg_config_s': 0.0,
+            'tone_settle_s': 0.0,
+            'adc_capture_s': 0.0,
+            'usb_transfer_s': 0.0,
+            'dsp_demod_s': 0.0,
+            'per_freq': [],
+        }
 
     @staticmethod
     def _load_excitation():
@@ -121,8 +135,12 @@ class Qad(QObject):
         self.log('Analog Discovery device has been closed')
 
     def adsingleAcquisition(self):
+        t_all0 = time.perf_counter()
+        timing = self._empty_timing()
         ch = c_int(0)
         node = AnalogOutNodeCarrier
+
+        t_cfg0 = time.perf_counter()
         # Stop AWG to ensure starting from index 0 for this run
         self.dwf.FDwfAnalogOutConfigure(self.hdwf, ch, c_bool(False))
 
@@ -136,6 +154,7 @@ class Qad(QObject):
         sent = min(n_max.value, self.exc_n)
         self.dwf.FDwfAnalogOutNodePlayData(self.hdwf, ch, node, self._exc, c_int(sent))
         self.dwf.FDwfDeviceTriggerPC(self.hdwf)  # AWG starts output and simultaneously triggers the scope
+        timing['awg_config_s'] += time.perf_counter() - t_cfg0
 
         sts = c_ubyte()
         ao_sts = c_ubyte()
@@ -143,6 +162,9 @@ class Qad(QObject):
         buf = {0: (c_double * self.n_samples)(), 1: (c_double * self.n_samples)()}
         received = 0
         c_avail, c_lost, c_corrupt = c_int(), c_int(), c_int()
+        usb_acc_s = 0.0
+        awg_stream_s = 0.0
+        t_cap0 = time.perf_counter()
         t0 = time.time()
         try:
             # Loop ends when scope collects n_samples; once AWG finishes sending data, continue only to drain scope
@@ -154,17 +176,20 @@ class Qad(QObject):
                 if c_avail.value > 0:
                     k = min(c_avail.value, self.n_samples - received)
                     if k > 0:
+                        t_u0 = time.perf_counter()
                         for c in (0, 1):
                             self.dwf.FDwfAnalogInStatusData2(
                                 self.hdwf, c_int(c),
                                 byref(buf[c], received * sizeof(c_double)),
                                 c_int(0), c_int(k))
+                        usb_acc_s += time.perf_counter() - t_u0
                         received += k
                 if received >= self.n_samples:
                     break
                 if time.time() - t0 > ACQ_TIMEOUT:
                     raise TimeoutError('Analog Discovery acquisition timeout')
                 if sent < self.exc_n:
+                    t_awg0 = time.perf_counter()
                     self.dwf.FDwfAnalogOutStatus(self.hdwf, ch, byref(ao_sts))  # Refresh status before PlayStatus becomes valid
                     self.dwf.FDwfAnalogOutNodePlayStatus(self.hdwf, ch, node, byref(free), byref(lost), byref(corrupted))
                     # At startup, corrupted reports ~50-90 samples, but data is verified correct; only warn on lost
@@ -175,11 +200,22 @@ class Qad(QObject):
                         chunk = (c_double * k2).from_buffer(self._exc, sent * sizeof(c_double))
                         self.dwf.FDwfAnalogOutNodePlayData(self.hdwf, ch, node, chunk, c_int(k2))
                         sent += k2
+                    awg_stream_s += time.perf_counter() - t_awg0
                 time.sleep(0.001)
+            loop_s = time.perf_counter() - t_cap0
+            timing['adc_capture_s'] = max(0.0, loop_s - usb_acc_s - awg_stream_s)
+            timing['awg_config_s'] += awg_stream_s
         finally:
+            t_stop0 = time.perf_counter()
             self.dwf.FDwfAnalogOutConfigure(self.hdwf, ch, c_bool(False))
+            timing['awg_config_s'] += time.perf_counter() - t_stop0
+
+        t_copy0 = time.perf_counter()
         self._last_data[0] = list(buf[0])
         self._last_data[1] = list(buf[1])
+        timing['usb_transfer_s'] = usb_acc_s + (time.perf_counter() - t_copy0)
+        timing['ad_total_s'] = time.perf_counter() - t_all0
+        self.last_timing = timing
 
     def adgetResult(self, freqs=None, method='dft', window='hann'):
         """Acquire once and return flat list [freq0, rms0, ref0, phase0, freq1, rms1, ref1, phase1, ...]:
@@ -187,7 +223,11 @@ class Qad(QObject):
         of the measurement channel and excitation reference channel at each excitation frequency component,
         and phase_k is the phase difference (deg) of the measurement channel relative to the reference channel.
         When freqs is omitted, self.exc_freqs parsed from excitation.csv is used."""
+        t_all0 = time.perf_counter()
         self.adsingleAcquisition()
+        timing = dict(self.last_timing)
+
+        t_dsp0 = time.perf_counter()
         if freqs is None:
             freqs = self.exc_freqs
         freq, amp_m, amp_r, phase_diff = self.calcPhaseDiff(freqs, method=method, window=window)
@@ -197,6 +237,9 @@ class Qad(QObject):
         row = []
         for f, rm, rr, ph in zip(freq, rms_m, rms_r, phase_diff):
             row.extend([float(f), float(rm), float(rr), float(ph)])
+        timing['dsp_demod_s'] = time.perf_counter() - t_dsp0
+        timing['ad_total_s'] = time.perf_counter() - t_all0
+        self.last_timing = timing
         return row
 
     def calcDLIA(self, data, freqs, fs=None, sos=None, order=4, fc=15.0):

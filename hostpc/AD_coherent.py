@@ -23,7 +23,7 @@ ACQ_TIMEOUT = 2.0  # Single-frame acquisition timeout (s)
 # Hard hardware-safety & physics operating bounds
 MAX_WAVE_AMP_V = 0.6      # Matches XTR305 1 mA/V -> <= 0.6 mA_pk total current limit
 MAX_FREQ_HZ = 10_000.0    # Stay within the alpha-dispersion regime (<= 10 kHz)
-DEFAULT_SAMPLE_RATE_HZ = 1_000_000#250_000.0
+DEFAULT_SAMPLE_RATE_HZ = 250_000
 DEFAULT_N_SAMPLES = 16384
 # Exact DFT bin indices at 250 kS/s / 16384 pts (df = 15.258789 Hz),
 # chosen >= 20 Hz away from all 50 Hz mains harmonics and <= 10 kHz:
@@ -68,6 +68,7 @@ class Qad(QObject):
     """
 
     sig_msg = pyqtSignal(str)
+    window_cache = None
 
     def __init__(
         self,
@@ -119,6 +120,20 @@ class Qad(QObject):
         self.exc_n = self.n_samples
         self._use_single_mode = True
         self._last_data = {0: None, 1: None}
+        self.last_timing = self._empty_timing()
+
+    @staticmethod
+    def _empty_timing():
+        return {
+            'ad_total_s': 0.0,
+            'mux_settle_s': 0.0,
+            'awg_config_s': 0.0,
+            'tone_settle_s': 0.0,
+            'adc_capture_s': 0.0,
+            'usb_transfer_s': 0.0,
+            'dsp_demod_s': 0.0,
+            'per_freq': [],
+        }
 
     def _resolve_freqs(self, req_freqs, sample_rate, n_samples):
         if req_freqs is None:
@@ -217,39 +232,63 @@ class Qad(QObject):
         self.log('Analog Discovery device has been closed')
 
     def _set_awg_tone(self, freq_hz):
+        t_cfg0 = time.perf_counter()
         ch = c_int(0)
         self.dwf.FDwfAnalogOutNodeFrequencySet(self.hdwf, ch, AnalogOutNodeCarrier, c_double(float(freq_hz)))
         self.dwf.FDwfAnalogOutConfigure(self.hdwf, ch, c_bool(True))
+        awg_cfg_s = time.perf_counter() - t_cfg0
+
         settle = max(self.tone_settle_s, self.min_settle_cycles / float(freq_hz))
+        t_settle0 = time.perf_counter()
         if settle > 0:
             time.sleep(settle)
+        tone_settle_s = time.perf_counter() - t_settle0
+        return awg_cfg_s, tone_settle_s
 
     def _stop_awg(self):
+        t0 = time.perf_counter()
         self.dwf.FDwfAnalogOutConfigure(self.hdwf, c_int(0), c_bool(False))
+        return time.perf_counter() - t0
 
     def _acquire_single_frame(self):
-        """Capture one synchronous dual-channel frame of length self.n_samples (AWG assumed settled)."""
+        """Capture one synchronous dual-channel frame of length self.n_samples (AWG assumed settled).
+        Returns (adc_capture_s, usb_transfer_s)."""
         sts = c_ubyte()
+        t_cap0 = time.perf_counter()
         self.dwf.FDwfAnalogInConfigure(self.hdwf, c_int(0), c_int(1))
         t0 = time.time()
 
         if self._use_single_mode:
+            # Sleep once for the deterministic capture duration minus one Windows 15.6 ms
+            # scheduler quantum, then poll tightly with sleep(0) so wakeup overshoot is ~0 ms.
+            frame_duration_s = self.n_samples / self.sample_rate
+            pre_sleep_s = frame_duration_s - 0.0165
+            if pre_sleep_s > 0.0:
+                time.sleep(pre_sleep_s)
+
             while True:
                 self.dwf.FDwfAnalogInStatus(self.hdwf, c_int(1), byref(sts))
                 if sts.value == DwfStateDone.value:
                     break
                 if time.time() - t0 > ACQ_TIMEOUT:
                     raise TimeoutError('Analog Discovery single-mode acquisition timeout')
-                time.sleep(0.0005)
+                time.sleep(0)
+            adc_capture_s = time.perf_counter() - t_cap0
+
+            t_usb0 = time.perf_counter()
             buf0 = (c_double * self.n_samples)()
             buf1 = (c_double * self.n_samples)()
             self.dwf.FDwfAnalogInStatusData(self.hdwf, c_int(0), buf0, c_int(self.n_samples))
             self.dwf.FDwfAnalogInStatusData(self.hdwf, c_int(1), buf1, c_int(self.n_samples))
+            self._last_data[0] = list(buf0)
+            self._last_data[1] = list(buf1)
+            usb_transfer_s = time.perf_counter() - t_usb0
         else:
             buf0 = (c_double * self.n_samples)()
             buf1 = (c_double * self.n_samples)()
             received = 0
             c_avail, c_lost, c_corrupt = c_int(), c_int(), c_int()
+            usb_acc_s = 0.0
             while received < self.n_samples:
                 self.dwf.FDwfAnalogInStatus(self.hdwf, c_int(1), byref(sts))
                 self.dwf.FDwfAnalogInStatusRecord(self.hdwf, byref(c_avail), byref(c_lost), byref(c_corrupt))
@@ -258,39 +297,60 @@ class Qad(QObject):
                 if c_avail.value > 0:
                     k = min(c_avail.value, self.n_samples - received)
                     if k > 0:
+                        t_u0 = time.perf_counter()
                         self.dwf.FDwfAnalogInStatusData2(
                             self.hdwf, c_int(0), byref(buf0, received * sizeof(c_double)), c_int(0), c_int(k)
                         )
                         self.dwf.FDwfAnalogInStatusData2(
                             self.hdwf, c_int(1), byref(buf1, received * sizeof(c_double)), c_int(0), c_int(k)
                         )
+                        usb_acc_s += time.perf_counter() - t_u0
                         received += k
                 if received >= self.n_samples:
                     break
                 if time.time() - t0 > ACQ_TIMEOUT:
                     raise TimeoutError('Analog Discovery record-mode acquisition timeout')
                 time.sleep(0.0005)
+            total_loop_s = time.perf_counter() - t_cap0
+            t_copy0 = time.perf_counter()
+            self._last_data[0] = list(buf0)
+            self._last_data[1] = list(buf1)
+            copy_s = time.perf_counter() - t_copy0
+            adc_capture_s = max(0.0, total_loop_s - usb_acc_s)
+            usb_transfer_s = usb_acc_s + copy_s
 
-        self._last_data[0] = list(buf0)
-        self._last_data[1] = list(buf1)
+        return adc_capture_s, usb_transfer_s
 
     def adsingleAcquisition(self, freq_hz=None):
         """Acquire one settled single-tone frame (cold-started and stopped afterward) into self._last_data."""
+        t_all0 = time.perf_counter()
+        timing = self._empty_timing()
         tone = self.exc_freqs[0] if freq_hz is None else float(freq_hz)
         if tone <= 0 or tone > MAX_FREQ_HZ:
             raise ValueError(f"Frequency {tone} Hz violates alpha-dispersion limit (0, {MAX_FREQ_HZ}] Hz.")
         if self.mux_settle_s > 0:
+            t_mux0 = time.perf_counter()
             time.sleep(self.mux_settle_s)
+            timing['mux_settle_s'] = time.perf_counter() - t_mux0
         try:
-            self._set_awg_tone(tone)
-            self._acquire_single_frame()
+            awg_s, setl_s = self._set_awg_tone(tone)
+            cap_s, usb_s = self._acquire_single_frame()
+            timing['awg_config_s'] += awg_s
+            timing['tone_settle_s'] += setl_s
+            timing['adc_capture_s'] += cap_s
+            timing['usb_transfer_s'] += usb_s
         finally:
-            self._stop_awg()
+            timing['awg_config_s'] += self._stop_awg()
+            timing['ad_total_s'] = time.perf_counter() - t_all0
+            self.last_timing = timing
 
     def adgetResult(self, freqs=None, method='dft', window='blackmanharris'):
         """Acquire stepped single-tone coherent measurements across freqs and return flat list:
         [freq0, rms0, ref0, phase0, freq1, rms1, ref1, phase1, ...].
         Always stops the AWG before returning so switching boards switch cold."""
+        t_all0 = time.perf_counter()
+        timing = self._empty_timing()
+
         target_freqs = self.exc_freqs if freqs is None else self._resolve_freqs(
             [float(f) for f in freqs], self.sample_rate, self.n_samples
         )
@@ -298,27 +358,56 @@ class Qad(QObject):
         row = []
 
         if self.mux_settle_s > 0:
+            t_mux0 = time.perf_counter()
             time.sleep(self.mux_settle_s)
+            timing['mux_settle_s'] = time.perf_counter() - t_mux0
 
         try:
             for f_hz in target_freqs:
-                self._set_awg_tone(f_hz)
+                awg_s, setl_s = self._set_awg_tone(f_hz)
+                f_cap_s = 0.0
+                f_usb_s = 0.0
+                f_dsp_s = 0.0
+
                 z_meas_sum = 0.0j
                 amp_ref_sum = 0.0
                 for _ in range(self.n_averages):
-                    self._acquire_single_frame()
+                    cap_s, usb_s = self._acquire_single_frame()
+                    f_cap_s += cap_s
+                    f_usb_s += usb_s
+
+                    t_dsp0 = time.perf_counter()
                     _, amp_m, amp_r, ph_deg = self.calcPhaseDiff([f_hz], method=method, window=window)
                     z_meas_sum += float(amp_m[0]) * cmath.exp(1j * math.radians(float(ph_deg[0])))
                     amp_ref_sum += float(amp_r[0])
+                    f_dsp_s += time.perf_counter() - t_dsp0
 
+                t_post0 = time.perf_counter()
                 z_mean = z_meas_sum / self.n_averages
                 amp_r_mean = amp_ref_sum / self.n_averages
                 rm = abs(z_mean) * inv_sqrt2
                 rr = amp_r_mean * inv_sqrt2
                 ph = ((math.degrees(cmath.phase(z_mean)) + 180.0) % 360.0) - 180.0
                 row.extend([float(f_hz), float(rm), float(rr), float(ph)])
+                f_dsp_s += time.perf_counter() - t_post0
+
+                timing['awg_config_s'] += awg_s
+                timing['tone_settle_s'] += setl_s
+                timing['adc_capture_s'] += f_cap_s
+                timing['usb_transfer_s'] += f_usb_s
+                timing['dsp_demod_s'] += f_dsp_s
+                timing['per_freq'].append({
+                    'freq_hz': float(f_hz),
+                    'awg_config_s': awg_s,
+                    'tone_settle_s': setl_s,
+                    'adc_capture_s': f_cap_s,
+                    'usb_transfer_s': f_usb_s,
+                    'dsp_demod_s': f_dsp_s,
+                })
         finally:
-            self._stop_awg()
+            timing['awg_config_s'] += self._stop_awg()
+            timing['ad_total_s'] = time.perf_counter() - t_all0
+            self.last_timing = timing
 
         return row
 
@@ -351,7 +440,11 @@ class Qad(QObject):
         if np.any(freq <= 0) or np.any(freq >= fs / 2):
             self.log('calcWindowedDFT: some frequencies are outside (0, fs/2)')
         n = data.size
-        w = np.ones(n) if window in (None, 'rect') else signal.get_window(window, n)
+
+        if self.window_cache is None:
+            self.window_cache =  np.ones(n) if window in (None, 'rect') else signal.get_window(window, n)
+
+        w = self.window_cache
         wn = w / w.sum()
 
         ang = 2 * np.pi * freq[:, None] * (np.arange(n) / fs)[None, :]
