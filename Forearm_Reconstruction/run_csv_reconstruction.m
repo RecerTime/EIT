@@ -15,18 +15,18 @@ if isempty(curr_dir); curr_dir = pwd; end
 addpath(fullfile(curr_dir, 'functions'));
 
 if ~exist('eidors_obj', 'file')
-    eidors_path = fullfile(curr_dir, '..', 'eidors-v3.12-ng', 'eidors-v3.12-ng', 'eidors', 'eidors_startup.m');
+    eidors_path = fullfile('C:/Users/PingW/OneDrive/Documents/eidors-v3.12-ng/eidors/eidors_startup.m');
     run(eidors_path);
 end
 eidors_cache('off', 'calc_jacobian');
 
 %% Specify Input Measurement CSVs & Electrode Config CSV
 % Replace vh_csv / vi_csv with paths to real hardware data.csv files when reconstructing real measurements.
-cfg_csv = fullfile(curr_dir, 'configs', 'config_hcp_rhombic_lattice.csv');
-pat_csv = fullfile(curr_dir, 'patterns', 'pattern_c9_comb_diag_diam.csv');
+cfg_csv = fullfile(curr_dir, 'configs', 'config_4x16_interleaved_renumbered.csv');
+pat_csv = fullfile(curr_dir, 'patterns', 'pattern_c2_comb_inring_diag_renumbered.csv');
 
 vh_csv = '';%fullfile(curr_dir, '..', 'measurements', 'sim', 'data_h.csv');
-vi_csv = fullfile(curr_dir, 'measurements', 'sim_HCP_simconf', 'data_i.csv');
+vi_csv = fullfile(curr_dir, '..', 'Measurement Data/Gloopthe4th/fs250k,navgs2/data.csv');
 
 freqs_sim = [473.02, 1022.34, 4974.37, 9979.25];%[73, 207, 5013, 10355];
 
@@ -89,8 +89,10 @@ fprintf('\nReconstructing from CSV files:\n  Config:        %s\n  Pattern:      
 %% Console Diagnostics
 if isfield(stats, 'bad_electrodes') && ~isempty(stats.bad_electrodes)
     bad_elec_str = mat2str(stats.bad_electrodes);
+    n_bad = numel(stats.bad_electrodes);
 else
     bad_elec_str = '[]';
+    n_bad = 0;
 end
 if isfield(stats, 'n_channels_used') && isfield(stats, 'n_channels_total')
     n_used = stats.n_channels_used;
@@ -102,7 +104,16 @@ end
 
 fprintf('\n=== Reconstruction Diagnostics ===\n');
 fprintf('Solve time:   %.3f s (mode: %s)\n', stats.t_total, stats.mode);
-fprintf('Channels:     %d / %d used | bad_electrodes: %s\n', n_used, n_tot, bad_elec_str);
+fprintf('Channels:     %d / %d used | bad_electrodes (%d): %s\n', n_used, n_tot, n_bad, bad_elec_str);
+if isfield(stats, 'open_electrodes') && isfield(stats, 'shorted_electrodes') && isfield(stats, 'corr_pruned_electrodes')
+    if isempty(stats.open_electrodes); s_open = '[]'; else; s_open = mat2str(stats.open_electrodes); end
+    if isempty(stats.shorted_electrodes); s_short = '[]'; else; s_short = mat2str(stats.shorted_electrodes); end
+    if isempty(stats.corr_pruned_electrodes); s_corr = '[]'; else; s_corr = mat2str(stats.corr_pruned_electrodes); end
+    fprintf('Prune stages: open (%d)=%s | shorted (%d)=%s | low_corr (%d)=%s\n', ...
+        numel(stats.open_electrodes), s_open, ...
+        numel(stats.shorted_electrodes), s_short, ...
+        numel(stats.corr_pruned_electrodes), s_corr);
+end
 if isfield(stats, 'nl_corr') && isfield(stats, 'nl_rel_res')
     fprintf('Nonlinear GN: nl_corr=%.4f | nl_rel_res=%.4f\n', stats.nl_corr, stats.nl_rel_res);
 end
@@ -117,7 +128,7 @@ if isfield(stats, 'rec_im_before') && isfield(stats, 'rec_im_after')
 end
 
 %% Render Session Figures & Evaluate Phantom Metrics
-out_fig_dir = fullfile(curr_dir, 'measurements', 'sim_HCP_simconf', 'figures');
+out_fig_dir = fullfile(curr_dir, 'measurements', 'timeopt250fs_navg2', 'figures'); %här bro
 [~, imgI_gt, ~] = forearm_simulate_bones(fmdl);
 if isfield(stats, 'gain_calibrated'); gain_cal = stats.gain_calibrated; else; gain_cal = 1.0; end
 metrics = analyze_phantom_recon(fmdl, imgr, vh_data.meas, vi_data.meas, 'Gain', gain_cal);
