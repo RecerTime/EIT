@@ -1,5 +1,6 @@
 import csv
 import json
+import time
 from pathlib import Path
 from datetime import datetime
 
@@ -13,6 +14,15 @@ class Qlog:
 
         self._csv_file = None
         self._csv_writer = None
+        self.resetTimingStats()
+
+    def resetTimingStats(self):
+        self.csv_serialize_s = 0.0
+        self.csv_write_s = 0.0
+        self.csv_flush_s = 0.0
+        self.log_write_s = 0.0
+        self.csv_rows_written = 0
+        self.log_lines_written = 0
 
     def selectDir(self, folder_path: str):
         """
@@ -44,6 +54,7 @@ class Qlog:
             self._csv_file.close()
         self._csv_file = open(self.csv_path, "w", newline="", encoding="utf-8")
         self._csv_writer = csv.writer(self._csv_file)
+        self.resetTimingStats()
 
     def writePositionHeader(self, pos_idx: int, pos_up, pos_down):
         """
@@ -53,7 +64,10 @@ class Qlog:
         if self._csv_writer is None:
             raise RuntimeError("csv file is not open. Call selectDir() first.")
 
+        t0 = time.perf_counter()
         self._csv_writer.writerow([f"Position {pos_idx}: {pos_up},{pos_down}"])
+        self.csv_write_s += time.perf_counter() - t0
+        self.csv_rows_written += 1
 
     @staticmethod
     def _serialize_cell(v):
@@ -80,7 +94,14 @@ class Qlog:
         if self._csv_writer is None:
             raise RuntimeError("csv file is not open. Call selectDir() first.")
 
-        self._csv_writer.writerow([self._serialize_cell(v) for v in values])
+        t_ser0 = time.perf_counter()
+        cells = [self._serialize_cell(v) for v in values]
+        self.csv_serialize_s += time.perf_counter() - t_ser0
+
+        t_wr0 = time.perf_counter()
+        self._csv_writer.writerow(cells)
+        self.csv_write_s += time.perf_counter() - t_wr0
+        self.csv_rows_written += 1
 
     def writeBlockGap(self, n: int = 5):
         """
@@ -89,15 +110,20 @@ class Qlog:
         if self._csv_writer is None:
             raise RuntimeError("csv file is not open. Call selectDir() first.")
 
+        t0 = time.perf_counter()
         for _ in range(n):
             self._csv_writer.writerow([])
+        self.csv_write_s += time.perf_counter() - t0
+        self.csv_rows_written += n
 
     def flush(self):
         """
         Push the buffered CSV writes to disk without closing the file.
         """
         if self._csv_file:
+            t0 = time.perf_counter()
             self._csv_file.flush()
+            self.csv_flush_s += time.perf_counter() - t0
 
     def writeLog(self, text: str):
         """
@@ -106,8 +132,34 @@ class Qlog:
         if self.log_path is None:
             raise RuntimeError("log_path is not set. Call selectDir() first.")
 
+        t0 = time.perf_counter()
         with self.log_path.open("a", encoding="utf-8") as f:
             f.write(text + "\n")
+        self.log_write_s += time.perf_counter() - t0
+        self.log_lines_written += 1
+
+    def saveTimingReport(self, summary: dict, per_row_records: list[dict]):
+        """
+        Write timing_summary.json and timing_per_row.csv alongside data.csv and log.txt
+        without altering data.csv format.
+        """
+        if self.current_dir is None:
+            return None, None
+
+        summary_path = self.current_dir / "timing_summary.json"
+        per_row_path = self.current_dir / "timing_per_row.csv"
+
+        with summary_path.open("w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2)
+
+        if per_row_records:
+            fieldnames = list(per_row_records[0].keys())
+            with per_row_path.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=fieldnames)
+                writer.writeheader()
+                writer.writerows(per_row_records)
+
+        return summary_path, per_row_path
 
 
 

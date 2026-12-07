@@ -8,6 +8,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 #from AD import Qad
 from AD_coherent import Qad
 
+from MeasurementTimer import MeasurementTimer
 from ModbusManager import ModbusManager
 
 class Control(QObject):
@@ -30,7 +31,7 @@ class Control(QObject):
         self.csv_filepath: Optional[str] = csv_filepath
         self.base_measure_total: int = 0
         self.measure_total: int = 0
-        self.measurement_dicts: dict[tuple[int, int], list[tuple[int, int]]] = {}
+        self.measuremet_dicts: dict[tuple[int, int], list[tuple[int, int]]] = {}
         self.using_csv: bool = False
 
         self.modbus = ModbusManager(motor_addr=101, crosspoint_addrs=[0, 1, 2, 3])
@@ -43,29 +44,29 @@ class Control(QObject):
         self.position_up = [0]#, 999, 666, 333]
         self.position_down = [0]#, 666, 333, 0]
 
-        if not self.csv_measurement(csv_filepath):
-            self.default_measurement()
+        if not self.csv_measuremet(csv_filepath):
+            self.default_measuremet()
 
-    def csv_measurement(self, csv_filepath: Optional[str]) -> bool:
+    def csv_measuremet(self, csv_filepath: Optional[str]) -> bool:
         if not csv_filepath:
             return False
 
         try:
             measure_total = 0
-            measurement_dicts: dict[tuple[int, int], list[tuple[int, int]]] = {}
+            measuremet_dicts: dict[tuple[int, int], list[tuple[int, int]]] = {}
             with open(csv_filepath, mode="r", newline="", encoding="utf-8") as f:
                 reader = csv.DictReader(f)
                 for row in reader:
                     stim_key = (int(row["src_elec"]), int(row["snk_elec"]))
                     meas_pair = (int(row["meas_pos_elec"]), int(row["meas_neg_elec"]))
-                    measurement_dicts.setdefault(stim_key, []).append(meas_pair)
+                    measuremet_dicts.setdefault(stim_key, []).append(meas_pair)
                     measure_total += 1
 
             if measure_total == 0:
                 return False
 
             self.csv_filepath = csv_filepath
-            self.measurement_dicts = measurement_dicts
+            self.measuremet_dicts = measuremet_dicts
             self.base_measure_total = measure_total
             self.measure_total = measure_total * len(self.position_up) if self.use_stepper else measure_total
             self.using_csv = True
@@ -75,14 +76,14 @@ class Control(QObject):
             return False
 
     def set_pattern_csv(self, csv_filepath: str):
-        ok = self.csv_measurement(csv_filepath)
+        ok = self.csv_measuremet(csv_filepath)
         self.sig_pattern_loaded.emit(ok, self.measure_total if ok else 0)
         if ok:
             self.sig_log.emit(f"Loaded control CSV ({self.measure_total} measurements): {csv_filepath}")
 
     def set_default_pattern(self):
         self.csv_filepath = None
-        self.default_measurement()
+        self.default_measuremet()
         self.sig_log.emit(f"Switched to default pattern ({self.measure_total} measurements)")
 
     def set_use_stepper(self, enabled: bool):
@@ -99,7 +100,7 @@ class Control(QObject):
         self.elec_per_board = max(1, int(elec_per_board))
         self.sig_log.emit(f"elec_per_board set to {self.elec_per_board}")
 
-    def default_measurement(self):
+    def default_measuremet(self):
         n_boards = max(1, int(self.measurement_boards))
         n_epb = max(1, int(self.elec_per_board))
         total_elec = n_boards * n_epb
@@ -117,13 +118,13 @@ class Control(QObject):
             shift = max(1, half // 2)
             measureseq_down = injseq_down[shift:] + injseq_down[:shift]
 
-        self.measurement_dicts = {}
+        self.measuremet_dicts = {}
         self.measure_total = 0
         for up, down in zip(injseq_up, injseq_down):
             stim_key = (up, down)
-            self.measurement_dicts[stim_key] = []
+            self.measuremet_dicts[stim_key] = []
             for meas_up, meas_down in zip(measureseq_up, measureseq_down):
-                self.measurement_dicts[stim_key].append((meas_up, meas_down))
+                self.measuremet_dicts[stim_key].append((meas_up, meas_down))
                 self.measure_total += 1
 
         if self.use_stepper:
@@ -156,66 +157,97 @@ class Control(QObject):
             self.sig_log.emit("Error: ad not initialized")
             return
 
+        timer = MeasurementTimer(
+            measure_total=self.measure_total,
+            measurement_boards=self.measurement_boards,
+            logger=self.logger,
+            ad=self.ad,
+        )
+
         try:
             cnt = 0
             positions = list(zip(self.position_up, self.position_down)) if self.use_stepper else [(0, 0)]
 
-            if self.using_csv and self.csv_filepath:
-                self.logger.writeMeasurementRow([self.csv_filepath])
+            with timer.csv_header():
+                if self.using_csv and self.csv_filepath:
+                    self.logger.writeMeasurementRow([self.csv_filepath])
 
-            header_row = []
-            for k in range(len(self.ad.exc_freqs)):
-                header_row.extend([f"freq{k}", f"rms{k}", f"ref{k}", f"phase{k}"])
-            if header_row:
-                self.logger.writeMeasurementRow(header_row)
+                header_row = []
+                for k in range(len(self.ad.exc_freqs)):
+                    header_row.extend([f"freq{k}", f"rms{k}", f"ref{k}", f"phase{k}"])
+                if header_row:
+                    self.logger.writeMeasurementRow(header_row)
 
             for pos_idx, (pos_up, pos_down) in enumerate(positions, start=1):
-                if pos_idx > 1:
-                    self.logger.writeBlockGap(5)
-                if self.use_stepper: self.logger.writePositionHeader(pos_idx, pos_up, pos_down)
+                with timer.csv_header():
+                    if pos_idx > 1:
+                        self.logger.writeBlockGap(5)
+                    if self.use_stepper:
+                        self.logger.writePositionHeader(pos_idx, pos_up, pos_down)
 
-                total_stims = len(self.measurement_dicts)
-                for stim_idx, ((inj_src, inj_snk), meas_list) in enumerate(self.measurement_dicts.items(), start=1):
+                total_stims = len(self.measuremet_dicts)
+                for stim_idx, ((inj_src, inj_snk), meas_list) in enumerate(self.measuremet_dicts.items(), start=1):
+                    timer.begin_stim()
                     total_pairs = len(meas_list)
                     for pair_idx, (meas_pos, meas_neg) in enumerate(meas_list, start=1):
                         cnt += 1
                         percent = int(cnt / self.measure_total * 100) if self.measure_total else 0
+                        timer.begin_row(cnt, pos_idx, stim_idx, pair_idx, inj_src, inj_snk, meas_pos, meas_neg)
 
                         if self.use_stepper:
-                            self.modbus.motorSetPos(101, pos_up, 50, pos_down, 50)
-                            while self.modbus.motorGetStatus(101) != 0xFFFF:
-                                time.sleep(0.1)
+                            with timer.stage("stepper"):
+                                self.modbus.motorSetPos(101, pos_up, 50, pos_down, 50)
+                                while self.modbus.motorGetStatus(101) != 0xFFFF:
+                                    time.sleep(0.1)
 
-                        for addr in range(self.measurement_boards):
-                            self.modbus.CrossPointReset(addr)
+                        with timer.stage("modbus_reset"):
+                            for addr in range(self.measurement_boards):
+                                self.modbus.CrossPointReset(addr)
+
 # TODO: Try set inject crosspoint only at injection change
-                        self.modbus.CrossPointConnect((inj_src - 1) % self.measurement_boards, (inj_src - 1) // self.measurement_boards, 1 - 1)
-                        self.modbus.CrossPointConnect((meas_pos - 1) % self.measurement_boards, (meas_pos - 1) // self.measurement_boards, 7 - 1)
-                        self.modbus.CrossPointConnect((inj_snk - 1) % self.measurement_boards, (inj_snk - 1) // self.measurement_boards, 3 - 1)
-                        self.modbus.CrossPointConnect((meas_neg - 1) % self.measurement_boards, (meas_neg - 1) // self.measurement_boards, 5 - 1)
+                        with timer.stage("modbus_connect"):
+                            self.modbus.CrossPointConnect((inj_src - 1) % self.measurement_boards, (inj_src - 1) // self.measurement_boards, 1 - 1)
+                            self.modbus.CrossPointConnect((meas_pos - 1) % self.measurement_boards, (meas_pos - 1) // self.measurement_boards, 7 - 1)
+                            self.modbus.CrossPointConnect((inj_snk - 1) % self.measurement_boards, (inj_snk - 1) // self.measurement_boards, 3 - 1)
+                            self.modbus.CrossPointConnect((meas_neg - 1) % self.measurement_boards, (meas_neg - 1) // self.measurement_boards, 5 - 1)
 
                         if meas_pos == inj_src or meas_neg == inj_snk:
                             result: list = []
                         else:
                             result = self.ad.adgetResult()
+                            timer.record_ad_timing(self.ad)
 
-                            self.UIupdate.emit(
-                                cnt, pos_up, pos_down,
-                                inj_src, inj_snk, meas_pos, meas_neg,
-                                percent, stim_idx, pair_idx,
-                                float(result[1]) if len(result) > 1 else 0.0
-                            )
+                            with timer.stage("ui_emit"):
+                                self.UIupdate.emit(
+                                    cnt, pos_up, pos_down,
+                                    inj_src, inj_snk, meas_pos, meas_neg,
+                                    percent, stim_idx, pair_idx,
+                                    float(result[1]) if len(result) > 1 else 0.0
+                                )
+
+                        with timer.stage("csv_write"):
+                            self.logger.writeMeasurementRow(result)
 
                         pos_str = f"Pos {pos_idx}/{len(positions)} ({pos_up}, {pos_down}) | " if self.use_stepper else ""
-                        self.sig_log.emit(
-                            f"[{cnt}/{self.measure_total} ({percent}%)] "
-                            f"{pos_str}"
-                            f"Stim {stim_idx}/{total_stims} (Inj+ {inj_src}, Inj- {inj_snk}) | "
-                            f"Pair {pair_idx}/{total_pairs} (Meas+ {meas_pos}, Meas- {meas_neg})"
-                        )
+                        timing_str = timer.format_row_inline()
+                        with timer.stage("ui_emit"):
+                            self.sig_log.emit(
+                                f"[{cnt}/{self.measure_total} ({percent}%)] "
+                                f"{pos_str}"
+                                f"Stim {stim_idx}/{total_stims} (Inj+ {inj_src}, Inj- {inj_snk}) | "
+                                f"Pair {pair_idx}/{total_pairs} (Meas+ {meas_pos}, Meas- {meas_neg}) | "
+                                f"{timing_str}"
+                            )
+                        timer.finish_row()
 
-                        self.logger.writeMeasurementRow(result)
+                    stim_msg = timer.format_stim_progress(stim_idx, total_stims, cnt)
+                    if stim_msg:
+                        self.sig_log.emit(stim_msg)
         except Exception as e:
             self.sig_log.emit(f"Measurement error: {e}\n{traceback.format_exc()}")
         finally:
-            self.logger.flush()
+            with timer.csv_flush():
+                self.logger.flush()
+            report_text = timer.finalize_and_save()
+            if report_text:
+                self.sig_log.emit(report_text)
