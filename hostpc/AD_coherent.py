@@ -23,12 +23,13 @@ ACQ_TIMEOUT = 2.0  # Single-frame acquisition timeout (s)
 # Hard hardware-safety & physics operating bounds
 MAX_WAVE_AMP_V = 0.6      # Matches XTR305 1 mA/V -> <= 0.6 mA_pk total current limit
 MAX_FREQ_HZ = 10_000.0    # Stay within the alpha-dispersion regime (<= 10 kHz)
-DEFAULT_SAMPLE_RATE_HZ = 1_000_000#250_000.0
+DEFAULT_SAMPLE_RATE_HZ = 500_000
 DEFAULT_N_SAMPLES = 16384
 # Exact DFT bin indices at 250 kS/s / 16384 pts (df = 15.258789 Hz),
 # chosen >= 20 Hz away from all 50 Hz mains harmonics and <= 10 kHz:
 #   31 -> 473.02 Hz, 67 -> 1022.34 Hz, 326 -> 4974.37 Hz, 654 -> 9979.25 Hz
-DEFAULT_COHERENT_BINS = (31, 67, 326, 654)
+DEFAULT_COHERENT_BINS = [31/2, 67/2, 326/2, 654/2]
+
 
 
 def snap_to_coherent_freq(freq_hz, sample_rate=DEFAULT_SAMPLE_RATE_HZ, n_samples=DEFAULT_N_SAMPLES, max_freq_hz=MAX_FREQ_HZ):
@@ -69,7 +70,7 @@ class Qad(QObject):
 
     sig_msg = pyqtSignal(str)
 
-    def __init__(
+    def __init__( #time optimisation tests: sample_rate[250k, 500k, 1M, 2M, 4M], n_avgs[2, 1], tone_settle_s[0.006, 0.003, 0.0015],
         self,
         channel=0,
         sample_rate=DEFAULT_SAMPLE_RATE_HZ,
