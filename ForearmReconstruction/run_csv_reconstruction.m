@@ -1,6 +1,6 @@
 % RUN_CSV_RECONSTRUCTION
 % Unified reconstruction script for both real hardware measurement CSVs
-% (recorded by hostpc/control.py) and simulated measurement CSVs (written by
+% (recorded by HostPC/control.py) and simulated measurement CSVs (written by
 % write_measurement_csv.m).
 %
 % Both files follow the exact same CSV format:

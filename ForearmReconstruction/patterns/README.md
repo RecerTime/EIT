@@ -38,15 +38,15 @@ This directory contains the **canonical, high-SNR ground-truth stimulation and m
 
 ## How to Use
 
-### 1. In Host PC Hardware Software (`hostpc/control.py`)
+### 1. In Host PC Hardware Software (`HostPC/control.py`)
 ```python
 control = Control(logger)
-control.csv_measurement("Forearm_Reconstruction/patterns/pattern_c9_comb_diag_diam.csv")
+control.csv_measurement("ForearmReconstruction/patterns/pattern_c9_comb_diag_diam.csv")
 ```
 
 ### 2. In MATLAB / EIDORS Simulation & Reconstruction
 ```matlab
-pat_csv = fullfile('Forearm_Reconstruction', 'patterns', 'pattern_c9_comb_diag_diam.csv');
+pat_csv = fullfile('ForearmReconstruction', 'patterns', 'pattern_c9_comb_diag_diam.csv');
 stim = load_eidors_pattern_from_csv(pat_csv, 64);
 fmdl.stimulation = stim;
 ```

@@ -11,10 +11,17 @@ from PyQt6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
+    QSpinBox,
 )
 
 from ModbusManager import ModbusManager
-from AD_coherent import MAX_WAVE_AMP_V
+from AD_coherent import (
+    DEFAULT_N_SAMPLES,
+    DEFAULT_SAMPLE_RATE_HZ,
+    MAX_SAMPLE_RATE_HZ,
+    MAX_WAVE_AMP_V,
+    MIN_SAMPLE_RATE_HZ,
+)
 from interface import Ui_MainWindow
 from Qlog import Qlog
 from control import Control
@@ -30,6 +37,8 @@ class MyWindow(QMainWindow, Ui_MainWindow):
     sig_set_boards = QtCore.pyqtSignal(int)
     sig_set_elec_per_board = QtCore.pyqtSignal(int)
     sig_set_electrode_limits = QtCore.pyqtSignal(bool, float, float, float)
+    sig_set_sample_rate = QtCore.pyqtSignal(int)
+    sig_ad_init = QtCore.pyqtSignal()
     sig_start_measurement = QtCore.pyqtSignal()
 
     def __init__(self, parent=None):
@@ -64,6 +73,8 @@ class MyWindow(QMainWindow, Ui_MainWindow):
         self.sig_set_boards.connect(self.control.set_measurement_boards)
         self.sig_set_elec_per_board.connect(self.control.set_elec_per_board)
         self.sig_set_electrode_limits.connect(self.control.set_electrode_limits)
+        self.sig_set_sample_rate.connect(self.control.set_sample_rate)
+        self.sig_ad_init.connect(self.control.ad_init)
         self.sig_start_measurement.connect(self.control.start_measurement)
 
         self.control.sig_serial_done.connect(self._on_serial_connected)
@@ -71,7 +82,7 @@ class MyWindow(QMainWindow, Ui_MainWindow):
         self.control.sig_electrode_excluded.connect(self._on_electrode_excluded)
         self.control.sig_excluded_reset.connect(self._on_excluded_reset)
 
-        self.Initanalog.clicked.connect(self.control.ad_init)
+        self.Initanalog.clicked.connect(self._on_init_ad_clicked)
         self.Deinitanalog.clicked.connect(self.control.ad_deinit)
         self.start_btn.clicked.connect(self._on_start_clicked)
 
@@ -89,8 +100,11 @@ class MyWindow(QMainWindow, Ui_MainWindow):
         self.spinBox_elec_per_board.setValue(self.control.elec_per_board)
         self.widget.setConfig(self.control.measurement_boards, self.control.elec_per_board)
 
-        # Sync initial electrode limit controls with Qad defaults
+        # Sync initial electrode limit & sample rate controls with Qad defaults
         self._sync_limits_from_ad()
+        self.spin_sample_rate.setValue(int(round(getattr(self.control.ad, "sample_rate", DEFAULT_SAMPLE_RATE_HZ))))
+        self._update_sample_rate_hint(self.spin_sample_rate.value())
+        self.spin_sample_rate.valueChanged.connect(self._on_sample_rate_changed)
         self.check_limits_enabled.toggled.connect(self._on_limits_changed)
         self.spin_ref_max.valueChanged.connect(self._on_limits_changed)
         self.spin_rms_min.valueChanged.connect(self._on_limits_changed)
@@ -101,24 +115,42 @@ class MyWindow(QMainWindow, Ui_MainWindow):
         self.control.sig_ad_status.connect(self._on_ad_status)
 
     def _setup_limit_controls(self):
-        """Build pre-measurement bad-electrode limit controls cleanly below Hardware Configuration."""
-        self.setMinimumSize(QtCore.QSize(850, 810))
-        self.setMaximumSize(QtCore.QSize(850, 810))
-        self.resize(850, 810)
+        """Build Sample Rate and pre-measurement bad-electrode limit controls cleanly without overlaps."""
+        self.setMinimumSize(QtCore.QSize(850, 835))
+        self.setMaximumSize(QtCore.QSize(850, 835))
+        self.resize(850, 835)
 
-        # Expand logbox and tighten Hardware Configuration box to make room without overlaps
-        self.logbox.setGeometry(QtCore.QRect(52, 395, 307, 355))
-        self.groupBox_hw_config.setGeometry(QtCore.QRect(390, 462, 415, 96))
+        # Expand logbox and adjust Hardware Configuration box to include Sample Rate (Hz)
+        self.logbox.setGeometry(QtCore.QRect(52, 395, 307, 383))
+        self.groupBox_hw_config.setGeometry(QtCore.QRect(390, 462, 415, 124))
         self.label_boards.setGeometry(QtCore.QRect(16, 26, 180, 26))
-        self.spinBox_boards.setGeometry(QtCore.QRect(210, 26, 80, 26))
-        self.label_elec_per_board.setGeometry(QtCore.QRect(16, 60, 180, 26))
-        self.spinBox_elec_per_board.setGeometry(QtCore.QRect(210, 60, 80, 26))
+        self.spinBox_boards.setGeometry(QtCore.QRect(204, 26, 95, 26))
+        self.label_elec_per_board.setGeometry(QtCore.QRect(16, 58, 180, 26))
+        self.spinBox_elec_per_board.setGeometry(QtCore.QRect(204, 58, 95, 26))
 
-        self.start_btn.setGeometry(QtCore.QRect(390, 710, 110, 40))
-        self.progressBar.setGeometry(QtCore.QRect(515, 710, 290, 40))
+        self.label_sample_rate = QLabel("Sample Rate (Hz):", parent=self.groupBox_hw_config)
+        self.label_sample_rate.setGeometry(QtCore.QRect(16, 90, 180, 26))
+
+        self.spin_sample_rate = QSpinBox(parent=self.groupBox_hw_config)
+        self.spin_sample_rate.setGeometry(QtCore.QRect(204, 90, 112, 26))
+        self.spin_sample_rate.setRange(MIN_SAMPLE_RATE_HZ, MAX_SAMPLE_RATE_HZ)
+        self.spin_sample_rate.setSingleStep(25_000)
+        self.spin_sample_rate.setGroupSeparatorShown(True)
+        self.spin_sample_rate.setValue(DEFAULT_SAMPLE_RATE_HZ)
+        self.spin_sample_rate.setToolTip(
+            f"AD3 ADC sample rate ({MIN_SAMPLE_RATE_HZ:,} – {MAX_SAMPLE_RATE_HZ:,} Hz). "
+            f"Coherent frequencies auto-snap to integer DFT bins."
+        )
+
+        self.label_frame_ms = QLabel("", parent=self.groupBox_hw_config)
+        self.label_frame_ms.setGeometry(QtCore.QRect(322, 90, 86, 26))
+        self.label_frame_ms.setStyleSheet("color: #666666; font-size: 9pt;")
+
+        self.start_btn.setGeometry(QtCore.QRect(390, 738, 110, 40))
+        self.progressBar.setGeometry(QtCore.QRect(515, 738, 290, 40))
 
         self.groupBox_limits = QGroupBox("Bad-Electrode Limits (Auto-Exclude)", parent=self.centralwidget)
-        self.groupBox_limits.setGeometry(QtCore.QRect(390, 566, 415, 134))
+        self.groupBox_limits.setGeometry(QtCore.QRect(390, 594, 415, 134))
         group_font = QtGui.QFont("Segoe UI", 10)
         self.groupBox_limits.setFont(group_font)
 
@@ -205,10 +237,30 @@ class MyWindow(QMainWindow, Ui_MainWindow):
             float(self.spin_rms_max.value()),
         )
 
+    def _update_sample_rate_hint(self, sample_rate_hz: int):
+        n_samples = int(getattr(self.control.ad, "n_samples", DEFAULT_N_SAMPLES))
+        frame_ms = 1000.0 * n_samples / max(1, int(sample_rate_hz))
+        self.label_frame_ms.setText(f"{frame_ms:.1f} ms/fr")
+
+    def _emit_current_sample_rate(self):
+        self.spin_sample_rate.interpretText()
+        fs = int(self.spin_sample_rate.value())
+        self._update_sample_rate_hint(fs)
+        self.sig_set_sample_rate.emit(fs)
+
+    def _on_sample_rate_changed(self, fs: int):
+        self._update_sample_rate_hint(fs)
+        self.sig_set_sample_rate.emit(int(fs))
+
     def _on_limits_changed(self, *_):
         self._emit_current_limits()
 
+    def _on_init_ad_clicked(self):
+        self._emit_current_sample_rate()
+        self.sig_ad_init.emit()
+
     def _on_start_clicked(self):
+        self._emit_current_sample_rate()
         self._emit_current_limits()
         self.sig_start_measurement.emit()
 
@@ -261,7 +313,7 @@ class MyWindow(QMainWindow, Ui_MainWindow):
     def _select_pattern_file(self):
         import os
         default_dir = os.path.abspath(os.path.join(
-            os.path.dirname(__file__), '..', 'Forearm_Reconstruction', 'electrode_placements', 'patterns'
+            os.path.dirname(__file__), '..', 'ForearmReconstruction', 'patterns'
         ))
         start_dir = default_dir if os.path.isdir(default_dir) else ''
         filepath, _ = QFileDialog.getOpenFileName(self, 'Select Pattern CSV File', start_dir, 'CSV Files (*.csv);;All Files (*)')

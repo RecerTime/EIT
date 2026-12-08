@@ -1,7 +1,7 @@
 function write_measurement_csv(out_csv_path, control_csv_path, v_data, freqs, varargin)
 % WRITE_MEASUREMENT_CSV Store simulated EIT measurements in the hardware CSV format.
 %
-% Format (identical to hostpc/control.py + Qlog.py + AD.py):
+% Format (identical to HostPC/control.py + Qlog.py + AD.py):
 %   Row 1: filepath to the control pattern CSV
 %   Rows 2..N+1: one row per row in the control CSV (4*F flat numeric columns):
 %       freq0,rms0,ref0,phase0,freq1,rms1,ref1,phase1,...

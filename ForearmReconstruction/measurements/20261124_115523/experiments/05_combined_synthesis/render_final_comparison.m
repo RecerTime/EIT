@@ -1,6 +1,6 @@
 % RENDER_FINAL_COMPARISON Render 3x6 comparison of Baseline vs Tracks 1-4 vs Final Combined
 % Generates:
-%   Forearm_Reconstruction/measurements/20261124_115523/figures/baseline_vs_optimized_comparison.png
+%   ForearmReconstruction/measurements/20261124_115523/figures/baseline_vs_optimized_comparison.png
 %
 % Uses only base MATLAB (no Statistics or Image Processing Toolbox required).
 

@@ -18,7 +18,7 @@ function fmdl = forearm_build_mesh(varargin)
 %
 % Options struct fields (all optional):
 %   force_rebuild - boolean, force meshing even if file exists (default: false)
-%   save_path     - path to save/load .mat file (default: Forearm_Reconstruction/forearm_fmdl.mat)
+%   save_path     - path to save/load .mat file (default: ForearmReconstruction/forearm_fmdl.mat)
 %   maxh          - global max tetrahedron edge length in cm (default: 0.9)
 %   elec_maxh     - local max edge length at electrodes in cm (default: 0.25)
 %   elec_radius   - electrode capture radius in cm (default: 0.40)

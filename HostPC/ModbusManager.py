@@ -1,9 +1,6 @@
-
-
 import serial.tools.list_ports
 from pymodbus.client import ModbusSerialClient
 from PyQt6.QtCore import QObject, pyqtSignal
-
 
 class ModbusManager(QObject):
     sig_log = pyqtSignal(str)

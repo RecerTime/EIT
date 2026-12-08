@@ -24,11 +24,17 @@ ACQ_TIMEOUT = 2.0  # Single-frame acquisition timeout (s)
 MAX_WAVE_AMP_V = 0.6      # Matches XTR305 1 mA/V -> <= 0.6 mA_pk total current limit
 MAX_FREQ_HZ = 10_000.0    # Stay within the alpha-dispersion regime (<= 10 kHz)
 DEFAULT_SAMPLE_RATE_HZ = 250_000
+MIN_SAMPLE_RATE_HZ = 25_000     # > 2 * MAX_FREQ_HZ for clean Nyquist margin
+MAX_SAMPLE_RATE_HZ = 5_000_000  # Keeps >= 1 full cycle of ~473 Hz inside 16384 samples
 DEFAULT_N_SAMPLES = 16384
 # Exact DFT bin indices at 250 kS/s / 16384 pts (df = 15.258789 Hz),
 # chosen >= 20 Hz away from all 50 Hz mains harmonics and <= 10 kHz:
 #   31 -> 473.02 Hz, 67 -> 1022.34 Hz, 326 -> 4974.37 Hz, 654 -> 9979.25 Hz
 DEFAULT_COHERENT_BINS = (31, 67, 326, 654)
+DEFAULT_TARGET_FREQS_HZ = tuple(
+    k * (float(DEFAULT_SAMPLE_RATE_HZ) / int(DEFAULT_N_SAMPLES))
+    for k in DEFAULT_COHERENT_BINS
+)
 
 
 def snap_to_coherent_freq(freq_hz, sample_rate=DEFAULT_SAMPLE_RATE_HZ, n_samples=DEFAULT_N_SAMPLES, max_freq_hz=MAX_FREQ_HZ):
@@ -45,8 +51,14 @@ def snap_to_coherent_freq(freq_hz, sample_rate=DEFAULT_SAMPLE_RATE_HZ, n_samples
 
 def build_default_coherent_freqs(sample_rate=DEFAULT_SAMPLE_RATE_HZ, n_samples=DEFAULT_N_SAMPLES):
     """Return the default 4 integer-cycle coherent frequencies in the alpha-dispersion band."""
-    df = float(sample_rate) / int(n_samples)
-    freqs = [k * df for k in DEFAULT_COHERENT_BINS]
+    if float(sample_rate) == float(DEFAULT_SAMPLE_RATE_HZ) and int(n_samples) == int(DEFAULT_N_SAMPLES):
+        df = float(sample_rate) / int(n_samples)
+        freqs = [k * df for k in DEFAULT_COHERENT_BINS]
+    else:
+        freqs = [
+            snap_to_coherent_freq(f_target, sample_rate=sample_rate, n_samples=n_samples, max_freq_hz=MAX_FREQ_HZ)
+            for f_target in DEFAULT_TARGET_FREQS_HZ
+        ]
     for f in freqs:
         if f <= 0 or f > MAX_FREQ_HZ or f >= 0.5 * sample_rate:
             raise ValueError(f"Default coherent frequency {f} Hz exceeds hardware limits.")
@@ -173,6 +185,38 @@ class Qad(QObject):
         self.log(
             f"Electrode limits {state_str}: Ref max={ref_str}, "
             f"RMS min={rms_min_str}, RMS max={rms_max_str}"
+        )
+
+    def set_sample_rate(self, sample_rate_hz):
+        """Update the AD3 ADC sample rate (Hz) and re-snap coherent excitation frequencies.
+
+        Can be called before or after adinit(); if the device is already open, reconfigures
+        FDwfAnalogInFrequencySet immediately.
+        """
+        fs = float(sample_rate_hz)
+        if not math.isfinite(fs) or fs < MIN_SAMPLE_RATE_HZ or fs > MAX_SAMPLE_RATE_HZ:
+            raise ValueError(
+                f"Sample rate {sample_rate_hz} Hz must be in [{MIN_SAMPLE_RATE_HZ}, {MAX_SAMPLE_RATE_HZ}] Hz."
+            )
+
+        self.sample_rate = fs
+        if self.is_initialized:
+            self.dwf.FDwfAnalogInFrequencySet(self.hdwf, c_double(self.sample_rate))
+            actual_fs = c_double()
+            self.dwf.FDwfAnalogInFrequencyGet(self.hdwf, byref(actual_fs))
+            if actual_fs.value > 0:
+                self.sample_rate = float(actual_fs.value)
+            if not self._use_single_mode:
+                self.dwf.FDwfAnalogInRecordLengthSet(
+                    self.hdwf, c_double(self.n_samples / self.sample_rate)
+                )
+
+        self.exc_fs = self.sample_rate
+        self.exc_freqs = self._resolve_freqs(self._requested_freqs, self.sample_rate, self.n_samples)
+        frame_ms = 1000.0 * self.n_samples / self.sample_rate
+        self.log(
+            f"Sample rate set to {self.sample_rate:.2f} Hz ({frame_ms:.2f} ms/frame), "
+            f"coherent_freqs={[round(f, 2) for f in self.exc_freqs]}"
         )
 
     def check_result_limits(self, result):

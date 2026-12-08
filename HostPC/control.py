@@ -111,6 +111,13 @@ class Control(QObject):
                 rms_max_mv=rms_max_mv,
             )
 
+    def set_sample_rate(self, sample_rate_hz: int):
+        if hasattr(self.ad, "set_sample_rate"):
+            try:
+                self.ad.set_sample_rate(sample_rate_hz)
+            except Exception as e:
+                self.sig_log.emit(f"Invalid sample rate ({sample_rate_hz} Hz): {e}")
+
     def default_measuremet(self):
         n_boards = max(1, int(self.measurement_boards))
         n_epb = max(1, int(self.elec_per_board))
