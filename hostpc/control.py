@@ -23,6 +23,8 @@ class Control(QObject):
     sig_ad_status = pyqtSignal(bool)
     sig_serial_done = pyqtSignal(bool)
     sig_pattern_loaded = pyqtSignal(bool, int)
+    sig_electrode_excluded = pyqtSignal(int, str)
+    sig_excluded_reset = pyqtSignal()
 
     def __init__(self, logger, parent=None, csv_filepath: Optional[str] = None):
         super().__init__(parent)
@@ -100,6 +102,15 @@ class Control(QObject):
         self.elec_per_board = max(1, int(elec_per_board))
         self.sig_log.emit(f"elec_per_board set to {self.elec_per_board}")
 
+    def set_electrode_limits(self, enabled: bool, ref_max_v: float, rms_min_mv: float, rms_max_mv: float):
+        if hasattr(self.ad, "set_electrode_limits"):
+            self.ad.set_electrode_limits(
+                enabled=enabled,
+                ref_max_v=ref_max_v,
+                rms_min_mv=rms_min_mv,
+                rms_max_mv=rms_max_mv,
+            )
+
     def default_measuremet(self):
         n_boards = max(1, int(self.measurement_boards))
         n_epb = max(1, int(self.elec_per_board))
@@ -166,6 +177,11 @@ class Control(QObject):
 
         try:
             cnt = 0
+            excluded_electrodes: set[int] = set()
+            healthy_drive: set[int] = set()
+            healthy_meas: set[int] = set()
+            skipped_excluded_count = 0
+            self.sig_excluded_reset.emit()
             positions = list(zip(self.position_up, self.position_down)) if self.use_stepper else [(0, 0)]
 
             with timer.csv_header():
@@ -194,6 +210,24 @@ class Control(QObject):
                         percent = int(cnt / self.measure_total * 100) if self.measure_total else 0
                         timer.begin_row(cnt, pos_idx, stim_idx, pair_idx, inj_src, inj_snk, meas_pos, meas_neg)
 
+                        if (
+                            inj_src in excluded_electrodes
+                            or inj_snk in excluded_electrodes
+                            or meas_pos in excluded_electrodes
+                            or meas_neg in excluded_electrodes
+                        ):
+                            skipped_excluded_count += 1
+                            with timer.stage("csv_write"):
+                                self.logger.writeMeasurementRow([])
+                            with timer.stage("ui_emit"):
+                                self.UIupdate.emit(
+                                    cnt, pos_up, pos_down,
+                                    inj_src, inj_snk, meas_pos, meas_neg,
+                                    percent, stim_idx, pair_idx, 0.0
+                                )
+                            timer.finish_row()
+                            continue
+
                         if self.use_stepper:
                             with timer.stage("stepper"):
                                 self.modbus.motorSetPos(101, pos_up, 50, pos_down, 50)
@@ -216,6 +250,31 @@ class Control(QObject):
                         else:
                             result = self.ad.adgetResult()
                             timer.record_ad_timing(self.ad)
+
+                            if hasattr(self.ad, "check_result_limits"):
+                                verdict = self.ad.check_result_limits(result)
+                                if verdict["enabled"]:
+                                    newly_bad, drive_ok, meas_ok = self.ad.select_faulty_electrodes(
+                                        (inj_src, inj_snk),
+                                        (meas_pos, meas_neg),
+                                        verdict,
+                                        healthy_drive,
+                                        healthy_meas,
+                                    )
+                                    if drive_ok:
+                                        healthy_drive.add(inj_src)
+                                        healthy_drive.add(inj_snk)
+                                    if meas_ok:
+                                        healthy_meas.add(meas_pos)
+                                        healthy_meas.add(meas_neg)
+                                    for bad_e, reason in newly_bad:
+                                        if bad_e not in excluded_electrodes:
+                                            excluded_electrodes.add(bad_e)
+                                            healthy_drive.discard(bad_e)
+                                            healthy_meas.discard(bad_e)
+                                            self.sig_electrode_excluded.emit(bad_e, reason)
+                                    if verdict["violated"]:
+                                        result = []
 
                             with timer.stage("ui_emit"):
                                 self.UIupdate.emit(
@@ -243,6 +302,16 @@ class Control(QObject):
                     stim_msg = timer.format_stim_progress(stim_idx, total_stims, cnt)
                     if stim_msg:
                         self.sig_log.emit(stim_msg)
+
+            if getattr(self.ad, "limits_enabled", False):
+                if excluded_electrodes:
+                    self.sig_log.emit(
+                        f"Bad-electrode exclusion summary: removed {len(excluded_electrodes)} electrode(s) "
+                        f"{sorted(excluded_electrodes)}, skipped {skipped_excluded_count}/{self.measure_total} "
+                        f"remaining measurement(s)."
+                    )
+                else:
+                    self.sig_log.emit("Bad-electrode exclusion summary: 0 electrodes excluded.")
         except Exception as e:
             self.sig_log.emit(f"Measurement error: {e}\n{traceback.format_exc()}")
         finally:
