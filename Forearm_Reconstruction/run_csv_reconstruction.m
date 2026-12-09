@@ -18,15 +18,15 @@ if ~exist('eidors_obj', 'file')
     eidors_path = fullfile(curr_dir, '..', 'eidors-v3.12-ng', 'eidors-v3.12-ng', 'eidors', 'eidors_startup.m');
     run(eidors_path);
 end
-eidors_cache('off', 'calc_jacobian');
+%eidors_cache('off', 'calc_jacobian');
 
 %% Specify Input Measurement CSVs & Electrode Config CSV
 % Replace vh_csv / vi_csv with paths to real hardware data.csv files when reconstructing real measurements.
-cfg_csv = fullfile(curr_dir, 'configs', 'config_hcp_rhombic_lattice.csv');
+cfg_csv = fullfile(curr_dir, 'configs', 'config_hcp_rhombic_lattice_shifted_full.csv');
 pat_csv = fullfile(curr_dir, 'patterns', 'pattern_c9_comb_diag_diam.csv');
 
 vh_csv = '';%fullfile(curr_dir, '..', 'measurements', 'sim', 'data_h.csv');
-vi_csv = fullfile(curr_dir, 'measurements', 'sim_HCP_simconf', 'data_i.csv');
+vi_csv = fullfile(curr_dir, 'measurements', 'sim_HCP_shifted_full', 'data_i.csv');
 
 freqs_sim = [473.02, 1022.34, 4974.37, 9979.25];%[73, 207, 5013, 10355];
 
@@ -117,7 +117,7 @@ if isfield(stats, 'rec_im_before') && isfield(stats, 'rec_im_after')
 end
 
 %% Render Session Figures & Evaluate Phantom Metrics
-out_fig_dir = fullfile(curr_dir, 'measurements', 'sim_HCP_simconf', 'figures');
+out_fig_dir = fullfile(curr_dir, 'measurements', 'sim_HCP_shifted_full', 'figures');
 [~, imgI_gt, ~] = forearm_simulate_bones(fmdl);
 if isfield(stats, 'gain_calibrated'); gain_cal = stats.gain_calibrated; else; gain_cal = 1.0; end
 metrics = analyze_phantom_recon(fmdl, imgr, vh_data.meas, vi_data.meas, 'Gain', gain_cal);
@@ -140,8 +140,11 @@ end
 
 render_measurement_recon_figures(fmdl, imgI_gt, imgr, vh_data.meas, vi_data.meas / gain_cal, ...
     out_fig_dir, 'recon_', ...
+    'ConfigCSV', cfg_csv, ...
+    'Render3DPermittivity', true, ...
+    'IsoFraction', 0.30, ...
     'BkgSigma', 0.140, ...
-    'TagTitle', 'Optimized Combined Reconstruction (5+10 kHz, lg64, Shell-TV GN3 + De-skewed Permittivity)');
-
+    'NumBoards', 4, ...
+    'TagTitle', 'Optimized Combined Reconstruction');
 %%%
-eidors_cache('clear_all');
+%eidors_cache('clear_all');
