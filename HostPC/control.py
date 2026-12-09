@@ -1,6 +1,7 @@
+import csv
+import math
 import time
 import traceback
-import csv
 from typing import Optional
 
 from PyQt6.QtCore import QObject, pyqtSignal
@@ -196,8 +197,10 @@ class Control(QObject):
                     self.logger.writeMeasurementRow([self.csv_filepath])
 
                 header_row = []
-                for k in range(len(self.ad.exc_freqs)):
+                nan_row = []
+                for k, freq_hz in enumerate(self.ad.exc_freqs):
                     header_row.extend([f"freq{k}", f"rms{k}", f"ref{k}", f"phase{k}"])
+                    nan_row.extend([freq_hz, "NaN", "NaN", "NaN"])
                 if header_row:
                     self.logger.writeMeasurementRow(header_row)
 
@@ -225,7 +228,7 @@ class Control(QObject):
                         ):
                             skipped_excluded_count += 1
                             with timer.stage("csv_write"):
-                                self.logger.writeMeasurementRow([])
+                                self.logger.writeMeasurementRow(nan_row)
                             with timer.stage("ui_emit"):
                                 self.UIupdate.emit(
                                     cnt, pos_up, pos_down,
@@ -262,7 +265,7 @@ class Control(QObject):
                                 self.modbus.CrossPointConnect((meas_neg - 1) % self.measurement_boards, (meas_neg - 1) // self.measurement_boards, 5 - 1)
 
                         if meas_pos == inj_src or meas_neg == inj_snk:
-                            result: list = []
+                            result: list = nan_row
                         else:
                             result = self.ad.adgetResult()
                             timer.record_ad_timing(self.ad)
@@ -290,14 +293,23 @@ class Control(QObject):
                                             healthy_meas.discard(bad_e)
                                             self.sig_electrode_excluded.emit(bad_e, reason)
                                     if verdict["violated"]:
-                                        result = []
+                                        result = nan_row
+
+                            rms_ui = 0.0
+                            if len(result) > 1:
+                                try:
+                                    val = float(result[1])
+                                    if math.isfinite(val):
+                                        rms_ui = val
+                                except (TypeError, ValueError):
+                                    rms_ui = 0.0
 
                             with timer.stage("ui_emit"):
                                 self.UIupdate.emit(
                                     cnt, pos_up, pos_down,
                                     inj_src, inj_snk, meas_pos, meas_neg,
                                     percent, stim_idx, pair_idx,
-                                    float(result[1]) if len(result) > 1 else 0.0
+                                    rms_ui
                                 )
 
                         with timer.stage("csv_write"):

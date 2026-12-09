@@ -94,7 +94,10 @@ fprintf(fid, '%s\n', strjoin(hdr_parts, ','));
 for i = 1:n_ctrl
     vi_row = v_full(i, :);
     if any(isnan(real(vi_row))) || any(isnan(imag(vi_row)))
-        fprintf(fid, '\n');
+        nan_vals = nan(1, 4 * F);
+        nan_vals(1:4:end) = freqs;
+        parts = arrayfun(@(x) sprintf('%.10g', x), nan_vals, 'UniformOutput', false);
+        fprintf(fid, '%s\n', strjoin(parts, ','));
         continue;
     end
 

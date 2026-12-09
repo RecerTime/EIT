@@ -8,7 +8,7 @@ function meas_data = read_measurement_csv(data_csv_path, varargin)
 %         freq0, rms0, ref0, phase0, freq1, rms1, ref1, phase1, ...
 %     - Legacy 4-column format (supported for backward compatibility):
 %         rms_total, "[freq0 ...]", "[amp0 ...]", "[phase0 ...]"
-%     Empty rows ("") indicate skipped measurements (e.g. meas_pos == inj_src).
+%     NaN-filled rows (freq0,NaN,NaN,NaN,...) or empty rows ("") indicate skipped/excluded measurements.
 %
 % Syntax:
 %   meas_data = read_measurement_csv(data_csv_path)
