@@ -241,16 +241,25 @@ class Control(QObject):
                                 while self.modbus.motorGetStatus(101) != 0xFFFF:
                                     time.sleep(0.1)
 
+                        used_addrs = []
+                        if (inj_src - 1) % self.measurement_boards not in used_addrs: used_addrs.append((inj_src - 1) % self.measurement_boards)
+                        if (inj_snk - 1) % self.measurement_boards not in used_addrs: used_addrs.append((inj_snk - 1) % self.measurement_boards)
+                        if (meas_pos - 1) % self.measurement_boards not in used_addrs: used_addrs.append((meas_pos - 1) % self.measurement_boards)
+                        if (meas_neg - 1) % self.measurement_boards not in used_addrs: used_addrs.append((meas_neg - 1) % self.measurement_boards)
+                        
                         with timer.stage("modbus_reset"):
-                            for addr in range(self.measurement_boards):
+                            for addr in used_addrs:
                                 self.modbus.CrossPointReset(addr)
 
-# TODO: Try set inject crosspoint only at injection change
                         with timer.stage("modbus_connect"):
-                            self.modbus.CrossPointConnect((inj_src - 1) % self.measurement_boards, (inj_src - 1) // self.measurement_boards, 1 - 1)
-                            self.modbus.CrossPointConnect((meas_pos - 1) % self.measurement_boards, (meas_pos - 1) // self.measurement_boards, 7 - 1)
-                            self.modbus.CrossPointConnect((inj_snk - 1) % self.measurement_boards, (inj_snk - 1) // self.measurement_boards, 3 - 1)
-                            self.modbus.CrossPointConnect((meas_neg - 1) % self.measurement_boards, (meas_neg - 1) // self.measurement_boards, 5 - 1)
+                            if (inj_src - 1) % self.measurement_boards in used_addrs:
+                                self.modbus.CrossPointConnect((inj_src - 1) % self.measurement_boards, (inj_src - 1) // self.measurement_boards, 1 - 1)
+                            if (meas_pos - 1) % self.measurement_boards in used_addrs:
+                                self.modbus.CrossPointConnect((meas_pos - 1) % self.measurement_boards, (meas_pos - 1) // self.measurement_boards, 7 - 1)
+                            if (inj_snk - 1) % self.measurement_boards in used_addrs:
+                                self.modbus.CrossPointConnect((inj_snk - 1) % self.measurement_boards, (inj_snk - 1) // self.measurement_boards, 3 - 1)
+                            if (meas_neg - 1) % self.measurement_boards in used_addrs:
+                                self.modbus.CrossPointConnect((meas_neg - 1) % self.measurement_boards, (meas_neg - 1) // self.measurement_boards, 5 - 1)
 
                         if meas_pos == inj_src or meas_neg == inj_snk:
                             result: list = []

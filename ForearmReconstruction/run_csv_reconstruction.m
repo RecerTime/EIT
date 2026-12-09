@@ -15,18 +15,18 @@ if isempty(curr_dir); curr_dir = pwd; end
 addpath(fullfile(curr_dir, 'functions'));
 
 if ~exist('eidors_obj', 'file')
-    eidors_path = fullfile(curr_dir, '..', 'eidors-v3.12-ng', 'eidors-v3.12-ng', 'eidors', 'eidors_startup.m');
+    eidors_path = "C:/Users/PingW/OneDrive/Documents/eidors-v3.12-ng/eidors/startup.m";
     run(eidors_path);
 end
 eidors_cache('off', 'calc_jacobian');
 
 %% Specify Input Measurement CSVs & Electrode Config CSV
 % Replace vh_csv / vi_csv with paths to real hardware data.csv files when reconstructing real measurements.
-cfg_csv = fullfile(curr_dir, 'configs', 'config_hcp_rhombic_lattice.csv');
-pat_csv = fullfile(curr_dir, 'patterns', 'pattern_c9_comb_diag_diam.csv');
+cfg_csv = fullfile(curr_dir, 'configs', 'config_4x16_interleaved_renumbered.csv');
+pat_csv = fullfile(curr_dir, 'patterns', 'pattern_4x16_interleaved_renumbered.csv');
 
 vh_csv = '';%fullfile(curr_dir, '..', 'measurements', 'sim', 'data_h.csv');
-vi_csv = fullfile(curr_dir, 'measurements', 'sim_HCP_simconf', 'data_i.csv');
+vi_csv = fullfile(curr_dir, '..', 'MeasurementData', 'newbaseline250kfs', 'data.csv');
 
 freqs_sim = [473.02, 1022.34, 4974.37, 9979.25];%[73, 207, 5013, 10355];
 
@@ -117,7 +117,7 @@ if isfield(stats, 'rec_im_before') && isfield(stats, 'rec_im_after')
 end
 
 %% Render Session Figures & Evaluate Phantom Metrics
-out_fig_dir = fullfile(curr_dir, 'measurements', 'sim_HCP_simconf', 'figures');
+out_fig_dir = fullfile(curr_dir, 'measurements', 'baseline250kfs', 'figures');
 [~, imgI_gt, ~] = forearm_simulate_bones(fmdl);
 if isfield(stats, 'gain_calibrated'); gain_cal = stats.gain_calibrated; else; gain_cal = 1.0; end
 metrics = analyze_phantom_recon(fmdl, imgr, vh_data.meas, vi_data.meas, 'Gain', gain_cal);
