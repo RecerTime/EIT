@@ -101,18 +101,31 @@ else
     end
 end
 
-% Extract data rows (skip optional "Position ..." and column header rows)
+% Extract data rows (skip optional "Position ...", column header rows, and stepper 5-row block gaps)
 data_records = records(2:end);
-% Filter out any "Position X: ..." or "freq0,rms0,..." metadata/header rows
+is_pos_hdr = false(numel(data_records), 1);
+is_empty_rec = false(numel(data_records), 1);
 keep_rec = true(numel(data_records), 1);
 for i = 1:numel(data_records)
     rec = data_records{i};
-    if ~isempty(rec)
+    if isempty(rec) || (numel(rec) == 1 && isempty(strtrim(rec{1})))
+        is_empty_rec(i) = true;
+    else
         first_cell = strtrim(rec{1});
-        if (numel(rec) == 1 && startsWith(first_cell, 'Position ', 'IgnoreCase', true)) || ...
-           startsWith(first_cell, 'freq', 'IgnoreCase', true)
+        if (numel(rec) == 1 && startsWith(first_cell, 'Position ', 'IgnoreCase', true))
+            is_pos_hdr(i) = true;
+            keep_rec(i) = false;
+        elseif startsWith(first_cell, 'freq', 'IgnoreCase', true)
             keep_rec(i) = false;
         end
+    end
+end
+% Remove blank block-gap rows written by control.py (writeBlockGap) immediately before each Position header
+for i = find(is_pos_hdr)'
+    j = i - 1;
+    while j >= 1 && is_empty_rec(j)
+        keep_rec(j) = false;
+        j = j - 1;
     end
 end
 data_records = data_records(keep_rec);

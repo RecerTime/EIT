@@ -358,10 +358,16 @@ centroids = (nodes(elems(:,1),:) + nodes(elems(:,2),:) + nodes(elems(:,3),:) + n
 vols = get_elem_volume(fmdl);
 
 z = centroids(:,3);
-a_z = 5.0 + (z ./ 20.0) * (3.0 - 5.0);
-b_z = 4.25 + (z ./ 20.0) * (2.25 - 4.25);
-rho = sqrt((centroids(:,1) ./ a_z).^2 + (centroids(:,2) ./ b_z).^2);
-d_bdry = max(0, (1 - rho) .* (0.5 * (a_z + b_z)));
+if isfield(fmdl, 'tank_meta') && strcmpi(fmdl.tank_meta.geometry, 'tank')
+    R_tank = fmdl.tank_meta.radius;
+    rho = sqrt(centroids(:,1).^2 + centroids(:,2).^2) / R_tank;
+    d_bdry = max(0, (1 - rho) * R_tank);
+else
+    a_z = 5.0 + (z ./ 20.0) * (3.0 - 5.0);
+    b_z = 4.25 + (z ./ 20.0) * (2.25 - 4.25);
+    rho = sqrt((centroids(:,1) ./ a_z).^2 + (centroids(:,2) ./ b_z).^2);
+    d_bdry = max(0, (1 - rho) .* (0.5 * (a_z + b_z)));
+end
 
 d_elec = inf(N, 1);
 for ei = 1:numel(fmdl.electrode)
@@ -557,7 +563,12 @@ for gn_it = 1:n_gn
 
     col_norms = max(sum(Jw.^2, 1)', 1e-12);
     s_dens = sqrt(col_norms) ./ vols;
-    s_med = median(s_dens(d_bdry >= 0.6 & centroids(:,3)>=5 & centroids(:,3)<=15));
+    if isfield(fmdl, 'tank_meta') && strcmpi(fmdl.tank_meta.geometry, 'tank')
+        z_lo = min(fmdl.tank_meta.z_rings); z_hi = max(fmdl.tank_meta.z_rings);
+        s_med = median(s_dens(d_bdry >= 0.6 & centroids(:,3)>=z_lo & centroids(:,3)<=z_hi));
+    else
+        s_med = median(s_dens(d_bdry >= 0.6 & centroids(:,3)>=5 & centroids(:,3)<=15));
+    end
     Rb = vols .* (max(s_dens, 0.35 * s_med) .^ 0.50);
     Rb(bshell) = opts.ShellRegWeight * Rb(bshell);
     if ~isempty(fd_support)

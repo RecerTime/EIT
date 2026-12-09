@@ -34,15 +34,21 @@ elems = fmdl.elems;
 centroids = (nodes(elems(:,1),:) + nodes(elems(:,2),:) + nodes(elems(:,3),:) + nodes(elems(:,4),:)) / 4;
 vols = get_elem_volume(fmdl);
 
-% Analytical distance to truncated elliptical cone boundary if not cached
+% Analytical distance to boundary (cylindrical tank vs forearm cone) if not cached
 z = centroids(:,3);
-a_z = 5.0 + (z ./ 20.0) * (3.0 - 5.0);
-b_z = 4.25 + (z ./ 20.0) * (2.25 - 4.25);
+is_tank = isfield(fmdl, 'tank_meta') && strcmpi(fmdl.tank_meta.geometry, 'tank');
 if isempty(d_bdry)
-    % Normalized elliptical radial coordinate rho in [0, 1] -> approx wall distance
-    rho = sqrt((centroids(:,1)./a_z).^2 + (centroids(:,2)./b_z).^2);
-    r_local = 0.5 * (a_z + b_z);
-    d_bdry = max(0, (1 - rho) .* r_local);
+    if is_tank
+        R_tank = fmdl.tank_meta.radius;
+        rho = sqrt(centroids(:,1).^2 + centroids(:,2).^2) / R_tank;
+        d_bdry = max(0, (1 - rho) * R_tank);
+    else
+        a_z = 5.0 + (z ./ 20.0) * (3.0 - 5.0);
+        b_z = 4.25 + (z ./ 20.0) * (2.25 - 4.25);
+        rho = sqrt((centroids(:,1)./a_z).^2 + (centroids(:,2)./b_z).^2);
+        r_local = 0.5 * (a_z + b_z);
+        d_bdry = max(0, (1 - rho) .* r_local);
+    end
 end
 
 dx = double(imgr.elem_data(:));
@@ -60,7 +66,11 @@ rel_res = norm(vi_v - vh_v) / max(1e-30, norm(vh_v));
 
 % Masks: boundary shell (< 5 mm) vs interior ROI (dist > 6 mm, inside electrode span 3 < z < 17 cm)
 bdry_mask = (d_bdry <= 0.5);
-int_mask  = (d_bdry >= 0.6) & (z >= 3.0) & (z <= 17.0);
+if is_tank
+    int_mask = (d_bdry >= 0.6) & (z >= 1.0) & (z <= fmdl.tank_meta.height - 1.0);
+else
+    int_mask = (d_bdry >= 0.6) & (z >= 3.0) & (z <= 17.0);
+end
 
 dx_bdry = dx(bdry_mask);
 dx_int  = dx(int_mask);

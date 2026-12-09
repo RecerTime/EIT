@@ -41,8 +41,8 @@ class Control(QObject):
         self.ad = Qad()
         self.ad.sig_msg.connect(self.sig_log)
 
-        self.position_up = [0]#, 999, 666, 333]
-        self.position_down = [0]#, 666, 333, 0]
+        self.position_up   = [999, 999, 666, 333]
+        self.position_down = [0,   666, 333, 0]
 
         if not self.csv_measuremet(csv_filepath):
             self.default_measuremet()
