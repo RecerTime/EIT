@@ -89,8 +89,10 @@ fprintf('\nReconstructing from CSV files:\n  Config:        %s\n  Pattern:      
 %% Console Diagnostics
 if isfield(stats, 'bad_electrodes') && ~isempty(stats.bad_electrodes)
     bad_elec_str = mat2str(stats.bad_electrodes);
+    n_bad = numel(stats.bad_electrodes);
 else
     bad_elec_str = '[]';
+    n_bad = 0;
 end
 if isfield(stats, 'n_channels_used') && isfield(stats, 'n_channels_total')
     n_used = stats.n_channels_used;
@@ -102,7 +104,24 @@ end
 
 fprintf('\n=== Reconstruction Diagnostics ===\n');
 fprintf('Solve time:   %.3f s (mode: %s)\n', stats.t_total, stats.mode);
-fprintf('Channels:     %d / %d used | bad_electrodes: %s\n', n_used, n_tot, bad_elec_str);
+if isfield(stats, 'n_pattern_rows') && isfield(stats, 'n_skipped_rows') && stats.n_skipped_rows > 0
+    fprintf('Channels:     %d / %d non-blank used (%d / %d pattern rows blank/NaN) | bad_electrodes (%d): %s\n', ...
+        n_used, n_tot, stats.n_skipped_rows, stats.n_pattern_rows, n_bad, bad_elec_str);
+else
+    fprintf('Channels:     %d / %d used | bad_electrodes (%d): %s\n', n_used, n_tot, n_bad, bad_elec_str);
+end
+if isfield(stats, 'hw_excluded_electrodes') && isfield(stats, 'open_electrodes') && ...
+        isfield(stats, 'shorted_electrodes') && isfield(stats, 'corr_pruned_electrodes')
+    if isempty(stats.hw_excluded_electrodes); s_hw = '[]'; else; s_hw = mat2str(stats.hw_excluded_electrodes); end
+    if isempty(stats.open_electrodes); s_open = '[]'; else; s_open = mat2str(stats.open_electrodes); end
+    if isempty(stats.shorted_electrodes); s_short = '[]'; else; s_short = mat2str(stats.shorted_electrodes); end
+    if isempty(stats.corr_pruned_electrodes); s_corr = '[]'; else; s_corr = mat2str(stats.corr_pruned_electrodes); end
+    fprintf('Prune stages: hw_skipped (%d)=%s | open (%d)=%s | shorted (%d)=%s | low_corr (%d)=%s\n', ...
+        numel(stats.hw_excluded_electrodes), s_hw, ...
+        numel(stats.open_electrodes), s_open, ...
+        numel(stats.shorted_electrodes), s_short, ...
+        numel(stats.corr_pruned_electrodes), s_corr);
+end
 if isfield(stats, 'nl_corr') && isfield(stats, 'nl_rel_res')
     fprintf('Nonlinear GN: nl_corr=%.4f | nl_rel_res=%.4f\n', stats.nl_corr, stats.nl_rel_res);
 end

@@ -38,6 +38,7 @@ addParameter(p, 'AbsoluteIterations', 1, @isnumeric);
 % Extended robust hardware & complex options
 addParameter(p, 'ReconMethod', 'fast_dual', @(x) ischar(x) || isstring(x));
 addParameter(p, 'AutoPruneElectrodes', false, @islogical);
+addParameter(p, 'ExcludeHardwareSkippedElectrodes', true, @islogical);
 addParameter(p, 'BadElectrodes', [], @isnumeric);
 addParameter(p, 'MultiFreqHFAvg', false, @islogical);
 addParameter(p, 'GainCalibration', 'global', @(x) ischar(x) || isstring(x));
@@ -98,10 +99,18 @@ n_elecs = numel(fmdl.electrode);
 % 4. Build real signal vector (optional high-frequency >= 2 kHz norm_signed_amp averaging)
 [vi_raw, vi_mad_ref, hf_freqs_used] = extract_real_measurement(vi_data, opts);
 
-% 5. Automated faulty-electrode + 3.5*MAD channel pruning
+% 5. Automated faulty-electrode (hardware-skipped + open/shorted pre-step + correlation) + 3.5*MAD channel pruning
 elecs = double([vi_data.src_elec(:), vi_data.snk_elec(:), ...
                 vi_data.meas_pos_elec(:), vi_data.meas_neg_elec(:)]);
-[mask, bad_elecs] = detect_and_prune_channels(vi_raw, vi_mad_ref, vi_data, vh_ref, elecs, n_elecs, opts);
+[mask, bad_elecs, prune_info] = detect_and_prune_channels(vi_raw, vi_mad_ref, vi_data, vh_ref, elecs, n_elecs, opts);
+if sum(mask) < 4
+    error('reconstruct_from_measurement_csv:InsufficientChannels', ...
+        ['Only %d / %d valid measurement channels remain after electrode/channel pruning ' ...
+         '(bad_electrodes=%s; hw_skipped=%s, open=%s, shorted=%s, low_corr=%s). Cannot reconstruct.'], ...
+        sum(mask), n_ch_total, mat2str(bad_elecs), ...
+        mat2str(prune_info.hw_excluded_electrodes), mat2str(prune_info.open_electrodes), ...
+        mat2str(prune_info.shorted_electrodes), mat2str(prune_info.corr_electrodes));
+end
 
 % 6. Amplitude / electrode-impedance gain calibration
 [vi_cal, gain, lg_params] = calibrate_real_voltages(vi_raw, vh_ref, elecs, mask, n_elecs, opts);
@@ -156,7 +165,7 @@ if eps_out.active
 end
 
 % Package return data and stats (avoid double-dividing by Gain when pre-calibrated/pruned)
-precal_or_pruned = opts.AutoPruneElectrodes || ~isempty(opts.BadElectrodes) || ...
+precal_or_pruned = opts.AutoPruneElectrodes || ~isempty(opts.BadElectrodes) || ~isempty(bad_elecs) || ...
     strcmpi(opts.GainCalibration, 'loggain64') || opts.MultiFreqHFAvg;
 if precal_or_pruned
     vh_data = struct('meas', vh_ref(mask), 'control_csv', vi_data.control_csv, 'stim', vi_data.stim);
@@ -169,15 +178,23 @@ else
     stats.raw_gain_factor = gain;
 end
 
-stats.mode             = 'single_measurement_absolute';
-stats.recon_method     = recon_method;
-stats.gain_method      = lower(char(opts.GainCalibration));
-stats.hf_freqs_hz      = hf_freqs_used;
-stats.bad_electrodes   = bad_elecs;
-stats.channel_mask     = mask;
-stats.n_channels_total = n_ch_total;
-stats.n_channels_used  = sum(mask);
-stats.loggain_params   = lg_params;
+stats.mode                   = 'single_measurement_absolute';
+stats.recon_method           = recon_method;
+stats.gain_method            = lower(char(opts.GainCalibration));
+stats.hf_freqs_hz            = hf_freqs_used;
+stats.bad_electrodes         = bad_elecs;
+stats.hw_excluded_electrodes = prune_info.hw_excluded_electrodes;
+stats.open_electrodes        = prune_info.open_electrodes;
+stats.shorted_electrodes     = prune_info.shorted_electrodes;
+stats.corr_pruned_electrodes = prune_info.corr_electrodes;
+stats.channel_mask           = mask;
+stats.n_channels_total       = n_ch_total;
+stats.n_channels_used        = sum(mask);
+if isfield(vi_data, 'n_pattern_rows')
+    stats.n_pattern_rows = vi_data.n_pattern_rows;
+    stats.n_skipped_rows = vi_data.n_skipped_rows;
+end
+stats.loggain_params         = lg_params;
 end
 
 %% ========================================================================
@@ -242,52 +259,101 @@ if isfield(vi_data, 'freqs') && isfield(vi_data, 'amp') && isfield(vi_data, 'ref
 end
 end
 
-function [mask, bad_elecs] = detect_and_prune_channels(vi_raw, vi_mad_ref, vi_data, vh_ref, elecs, n_elecs, opts)
-% DETECT_AND_PRUNE_CHANNELS Identify anomalous electrodes and clip >3.5*MAD residual outliers.
-bad_elecs = unique(round(opts.BadElectrodes(:)'));
-bad_elecs = bad_elecs(bad_elecs >= 1 & bad_elecs <= n_elecs);
+function [mask, bad_elecs, prune_info] = detect_and_prune_channels(vi_raw, vi_mad_ref, vi_data, vh_ref, elecs, n_elecs, opts)
+% DETECT_AND_PRUNE_CHANNELS Retroactively exclude electrodes skipped via blank/NaN rows
+% during hardware acquisition, pre-exclude remaining open/shorted electrodes, iteratively
+% prune low-correlation (<0.80) electrodes, and clip >3.5*MAD residual outliers.
+manual_bad = unique(round(opts.BadElectrodes(:)'));
+manual_bad = manual_bad(manual_bad >= 1 & manual_bad <= n_elecs);
 
-if opts.AutoPruneElectrodes
-    bad_ref = false(n_elecs, 1);
-    if isfield(vi_data, 'ref') && ~isempty(vi_data.ref) && any(vi_data.ref(:) > 0)
-        if isfield(vi_data, 'freqs') && any(vi_data.freqs >= 2000)
-            fk_hi = find(vi_data.freqs >= 2000, 1, 'last');
-        else
-            fk_hi = size(vi_data.ref, 2);
-        end
-        ref_vec = double(vi_data.ref(:, fk_hi));
-        drv_med = zeros(n_elecs, 1);
-        for e = 1:n_elecs
-            de = (elecs(:,1) == e) | (elecs(:,2) == e);
-            if any(de); drv_med(e) = median(ref_vec(de)); end
-        end
-        pos_med = median(drv_med(drv_med > 0));
-        if ~isempty(pos_med) && pos_med > 0
-            bad_ref = drv_med > (2.0 * pos_med);
-        end
-    end
-
-    cand_bad = unique([bad_elecs, find(bad_ref)']);
-    good_ref = ~any(ismember(elecs, cand_bad), 2) & isfinite(vi_raw) & isfinite(vh_ref);
-    g0 = (vi_raw(good_ref)' * vh_ref(good_ref)) / max(1e-30, vh_ref(good_ref)' * vh_ref(good_ref));
-    if abs(g0) < 1e-30; g0 = 1.0; end
-
-    bad_corr = false(n_elecs, 1);
-    for e = 1:n_elecs
-        if ismember(e, cand_bad); continue; end
-        em = good_ref & any(elecs == e, 2);
-        if sum(em) >= 5
-            C = corrcoef(vh_ref(em), vi_raw(em) / g0);
-            if C(1, 2) < 0.80
-                bad_corr(e) = true;
-            end
-        end
-    end
-    bad_elecs = unique([cand_bad, find(bad_corr)']);
+hw_excl = [];
+if (opts.ExcludeHardwareSkippedElectrodes || opts.AutoPruneElectrodes) && ...
+        isfield(vi_data, 'hw_excluded_electrodes') && ~isempty(vi_data.hw_excluded_electrodes)
+    hw_excl = unique(round(vi_data.hw_excluded_electrodes(:)'));
+    hw_excl = hw_excl(hw_excl >= 1 & hw_excl <= n_elecs);
 end
 
-mask_e = ~any(ismember(elecs, bad_elecs), 2) & isfinite(vi_raw) & isfinite(vi_mad_ref) & isfinite(vh_ref);
-if opts.AutoPruneElectrodes || ~isempty(opts.BadElectrodes)
+open_elecs  = [];
+short_elecs = [];
+corr_elecs  = [];
+valid_row   = isfinite(vi_raw) & isfinite(vi_mad_ref) & isfinite(vh_ref);
+
+if opts.AutoPruneElectrodes
+    % Step 5a (Pre-step): Detect obviously open-circuit (railed) or shorted/dead electrodes
+    % from surviving hardware compliance/sense amplitudes (excluding already-known hw_excl).
+    [open_elecs, short_elecs, valid_hw_row] = detect_open_and_shorted_electrodes( ...
+        vi_raw, vi_data, vh_ref, elecs, n_elecs, unique([manual_bad, hw_excl]));
+    valid_row = valid_row & valid_hw_row;
+
+    % Step 5b: Iterative correlation pruning strictly on channels free of hw_excl/open/shorted electrodes
+    cur_bad = unique([manual_bad, hw_excl, open_elecs, short_elecs]);
+    while true
+        m_cur = valid_row & ~any(ismember(elecs, cur_bad), 2);
+        if sum(m_cur) < 10
+            break;
+        end
+        med_vh_c = max(1e-12, median(abs(vh_ref(m_cur))));
+        sig_c = m_cur & (abs(vh_ref) > 0.20 * med_vh_c);
+        if sum(sig_c) >= 10
+            g0 = median(vi_raw(sig_c) ./ vh_ref(sig_c));
+        else
+            g0 = (vi_raw(m_cur)' * vh_ref(m_cur)) / max(1e-30, vh_ref(m_cur)' * vh_ref(m_cur));
+        end
+        if ~isfinite(g0) || abs(g0) < 1e-30
+            g0 = (vi_raw(m_cur)' * vh_ref(m_cur)) / max(1e-30, vh_ref(m_cur)' * vh_ref(m_cur));
+        end
+        if abs(g0) < 1e-30; g0 = 1.0; end
+
+        res_c = abs(vi_raw / g0 - vh_ref) / med_vh_c;
+        r_cur = res_c(m_cur);
+        mad_c = max(1e-12, 1.4826 * median(abs(r_cur - median(r_cur))));
+        is_out = m_cur & (res_c > 3.5 * mad_c);
+
+        worst_e = 0;
+        worst_nout = -1;
+        worst_corr = 2.0;
+        for e = 1:n_elecs
+            if ismember(e, cur_bad); continue; end
+            em = m_cur & any(elecs == e, 2);
+            if sum(em) >= 5
+                C = corrcoef(vh_ref(em), vi_raw(em) / g0);
+                ce = C(1, 2);
+                if isnan(ce) || ce < 0.80
+                    nout = sum(is_out & em);
+                    ce_cmp = ce;
+                    if isnan(ce_cmp); ce_cmp = -2.0; end
+                    if (nout > worst_nout) || (nout == worst_nout && ce_cmp < worst_corr)
+                        worst_nout = nout;
+                        worst_corr = ce_cmp;
+                        worst_e = e;
+                    end
+                end
+            end
+        end
+
+        if worst_e == 0
+            break;
+        end
+        corr_elecs(end+1) = worst_e; %#ok<AGROW>
+        cur_bad = unique([cur_bad, worst_e]);
+    end
+    corr_elecs = sort(unique(corr_elecs));
+    if isempty(corr_elecs); corr_elecs = []; end
+    bad_elecs = cur_bad;
+else
+    bad_elecs = unique([manual_bad, hw_excl]);
+end
+if isempty(bad_elecs); bad_elecs = []; end
+if isempty(hw_excl);   hw_excl   = []; end
+
+prune_info = struct( ...
+    'hw_excluded_electrodes', hw_excl, ...
+    'open_electrodes', open_elecs, ...
+    'shorted_electrodes', short_elecs, ...
+    'corr_electrodes', corr_elecs);
+
+mask_e = valid_row & ~any(ismember(elecs, bad_elecs), 2);
+if (opts.AutoPruneElectrodes || ~isempty(opts.BadElectrodes)) && any(mask_e)
     gk = (vi_mad_ref(mask_e)' * vh_ref(mask_e)) / max(1e-30, vh_ref(mask_e)' * vh_ref(mask_e));
     if abs(gk) < 1e-30; gk = 1.0; end
     med_vh = max(1e-12, median(abs(vh_ref(mask_e))));
@@ -298,6 +364,139 @@ if opts.AutoPruneElectrodes || ~isempty(opts.BadElectrodes)
 else
     mask = mask_e;
 end
+end
+
+function [open_elecs, short_elecs, valid_hw_row] = detect_open_and_shorted_electrodes(vi_raw, vi_data, vh_ref, elecs, n_elecs, init_bad)
+% DETECT_OPEN_AND_SHORTED_ELECTRODES Pre-step to flag obviously open-circuit (railed)
+% or shorted/dead electrodes before computing global gain or per-electrode correlations.
+n_rows = size(elecs, 1);
+bad_open  = false(n_elecs, 1);
+bad_short = false(n_elecs, 1);
+valid_hw_row = true(n_rows, 1);
+if nargin < 6 || isempty(init_bad)
+    init_bad = [];
+end
+
+has_ref_field = isfield(vi_data, 'ref') && ~isempty(vi_data.ref);
+has_amp_field = isfield(vi_data, 'amp') && ~isempty(vi_data.amp);
+n_f = 1;
+if has_ref_field
+    n_f = size(vi_data.ref, 2);
+elseif has_amp_field
+    n_f = size(vi_data.amp, 2);
+end
+
+if isfield(vi_data, 'freqs') && any(vi_data.freqs >= 2000)
+    fk_hi = find(vi_data.freqs >= 2000, 1, 'last');
+    fk_hi = min(fk_hi, n_f);
+else
+    fk_hi = n_f;
+end
+
+has_real_ref = false;
+if has_ref_field
+    ref_vec = double(vi_data.ref(:, min(fk_hi, size(vi_data.ref, 2))));
+    fin_ref = ref_vec(isfinite(ref_vec) & ref_vec > 0);
+    has_real_ref = ~isempty(fin_ref) && ((max(fin_ref) - min(fin_ref)) > 1e-9);
+end
+
+% 1. Drive-reference compliance checks (open-circuit rail vs short-circuit collapse)
+if has_real_ref
+    has_drv = false(n_elecs, 1);
+    drv_min = nan(n_elecs, 1);
+    drv_max = nan(n_elecs, 1);
+    for e = 1:n_elecs
+        if ismember(e, init_bad); continue; end
+        de = ((elecs(:,1) == e) | (elecs(:,2) == e)) & isfinite(ref_vec);
+        if any(de)
+            has_drv(e) = true;
+            drv_min(e) = min(ref_vec(de));
+            drv_max(e) = max(ref_vec(de));
+        end
+    end
+
+    valid_dmin = sort(drv_min(has_drv & isfinite(drv_min) & drv_min > 0));
+    if ~isempty(valid_dmin)
+        non_rail = valid_dmin(valid_dmin < 0.85);
+        if numel(non_rail) >= 4
+            ref_base = median(non_rail);
+        else
+            q25_idx = max(1, round(0.25 * numel(valid_dmin)));
+            ref_base = valid_dmin(q25_idx);
+        end
+
+        short_thr = 0.15 * ref_base;
+
+        bad_open = bad_open | (has_drv & ((drv_min >= 0.85) | (drv_min > 8.0 * ref_base)));
+        bad_short = bad_short | (has_drv & ((drv_min <= 1e-4) | (drv_max < short_thr)));
+
+        short_pair_rows = isfinite(ref_vec) & (ref_vec >= 0) & (ref_vec < short_thr) & ...
+                          ~any(ismember(elecs(:,1:2), init_bad), 2);
+        if any(short_pair_rows)
+            sp_elecs = unique(elecs(short_pair_rows, 1:2));
+            sp_elecs = sp_elecs(sp_elecs >= 1 & sp_elecs <= n_elecs);
+            bad_short(sp_elecs) = true;
+        end
+
+        valid_hw_row = isfinite(ref_vec) & (ref_vec >= short_thr) & ...
+                       (ref_vec < 0.85 | ref_vec <= 8.0 * ref_base);
+    end
+end
+
+% 2. Measurement-side checks during valid conducting drives (dead/shorted mux vs floating rail)
+pre_drv_bad = unique([init_bad(:)', find(bad_open | bad_short)']);
+valid_drv = valid_hw_row & ~ismember(elecs(:,1), pre_drv_bad) & ~ismember(elecs(:,2), pre_drv_bad) & ...
+            isfinite(vi_raw) & isfinite(vh_ref);
+
+if has_amp_field && sum(valid_drv) >= 10
+    amp_vec = double(vi_data.amp(:, min(fk_hi, size(vi_data.amp, 2))));
+    med_amp_valid = median(amp_vec(valid_drv & isfinite(amp_vec)));
+    for e = 1:n_elecs
+        if ismember(e, pre_drv_bad); continue; end
+        partner_ok = ((elecs(:,3) == e) & ~ismember(elecs(:,4), pre_drv_bad)) | ...
+                     ((elecs(:,4) == e) & ~ismember(elecs(:,3), pre_drv_bad));
+        me = valid_drv & partner_ok & isfinite(amp_vec);
+        if sum(me) >= 3
+            if med_amp_valid > 0 && max(amp_vec(me)) < 1e-3 * med_amp_valid
+                bad_short(e) = true;
+            elseif has_real_ref && median(amp_vec(me)) >= 0.85
+                bad_open(e) = true;
+            end
+        end
+    end
+end
+
+% 3. Direct electrode-to-electrode short across a differential measurement pair (V_a == V_b)
+pre_all = unique([init_bad(:)', find(bad_open | bad_short)']);
+m_clean_pre = valid_drv & ~ismember(elecs(:,3), pre_all) & ~ismember(elecs(:,4), pre_all);
+if sum(m_clean_pre) >= 10
+    med_vh0 = max(1e-12, median(abs(vh_ref(m_clean_pre))));
+    sig0 = m_clean_pre & (abs(vh_ref) > 0.20 * med_vh0);
+    if sum(sig0) >= 5
+        g_est = median(abs(vi_raw(sig0)) ./ abs(vh_ref(sig0)));
+    else
+        g_est = 1.0;
+    end
+    if isfinite(g_est) && g_est > 1e-12
+        pmin = min(elecs(:,3), elecs(:,4));
+        pmax = max(elecs(:,3), elecs(:,4));
+        meas_pairs = unique([pmin(m_clean_pre), pmax(m_clean_pre)], 'rows');
+        for k = 1:size(meas_pairs, 1)
+            a = meas_pairs(k, 1);
+            b = meas_pairs(k, 2);
+            pm = m_clean_pre & (pmin == a) & (pmax == b) & (abs(vh_ref) > 0.50 * med_vh0);
+            if sum(pm) >= 3 && all((abs(vi_raw(pm)) / g_est) < (0.02 * abs(vh_ref(pm))))
+                if a >= 1 && a <= n_elecs; bad_short(a) = true; end
+                if b >= 1 && b <= n_elecs; bad_short(b) = true; end
+            end
+        end
+    end
+end
+
+open_elecs  = setdiff(find(bad_open)', init_bad);
+short_elecs = setdiff(find(bad_short & ~bad_open)', init_bad);
+if isempty(open_elecs);  open_elecs  = []; end
+if isempty(short_elecs); short_elecs = []; end
 end
 
 function [v_cal, gain, lg_params] = calibrate_real_voltages(v_raw, vh, elecs, mask, n_elecs, opts)
