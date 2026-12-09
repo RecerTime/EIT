@@ -99,7 +99,7 @@ n_elecs = numel(fmdl.electrode);
 % 4. Build real signal vector (optional high-frequency >= 2 kHz norm_signed_amp averaging)
 [vi_raw, vi_mad_ref, hf_freqs_used] = extract_real_measurement(vi_data, opts);
 
-% 5. Automated faulty-electrode (hardware-skipped + open/shorted pre-step + correlation) + 3.5*MAD channel pruning
+% 5. Automated faulty-electrode (hardware-skipped + open/shorted pre-step + correlation) + 5.0*MAD channel pruning
 elecs = double([vi_data.src_elec(:), vi_data.snk_elec(:), ...
                 vi_data.meas_pos_elec(:), vi_data.meas_neg_elec(:)]);
 [mask, bad_elecs, prune_info] = detect_and_prune_channels(vi_raw, vi_mad_ref, vi_data, vh_ref, elecs, n_elecs, opts);
@@ -262,7 +262,7 @@ end
 function [mask, bad_elecs, prune_info] = detect_and_prune_channels(vi_raw, vi_mad_ref, vi_data, vh_ref, elecs, n_elecs, opts)
 % DETECT_AND_PRUNE_CHANNELS Retroactively exclude electrodes skipped via blank/NaN rows
 % during hardware acquisition, pre-exclude remaining open/shorted electrodes, iteratively
-% prune low-correlation (<0.80) electrodes, and clip >3.5*MAD residual outliers.
+% prune low-correlation (<0.50) electrodes, and clip >5.0*MAD residual outliers.
 manual_bad = unique(round(opts.BadElectrodes(:)'));
 manual_bad = manual_bad(manual_bad >= 1 & manual_bad <= n_elecs);
 
@@ -307,7 +307,7 @@ if opts.AutoPruneElectrodes
         res_c = abs(vi_raw / g0 - vh_ref) / med_vh_c;
         r_cur = res_c(m_cur);
         mad_c = max(1e-12, 1.4826 * median(abs(r_cur - median(r_cur))));
-        is_out = m_cur & (res_c > 3.5 * mad_c);
+        is_out = m_cur & (res_c > 5.0 * mad_c);
 
         worst_e = 0;
         worst_nout = -1;
@@ -318,7 +318,7 @@ if opts.AutoPruneElectrodes
             if sum(em) >= 5
                 C = corrcoef(vh_ref(em), vi_raw(em) / g0);
                 ce = C(1, 2);
-                if isnan(ce) || ce < 0.80
+                if isnan(ce) || ce < 0.50
                     nout = sum(is_out & em);
                     ce_cmp = ce;
                     if isnan(ce_cmp); ce_cmp = -2.0; end
@@ -360,7 +360,7 @@ if (opts.AutoPruneElectrodes || ~isempty(opts.BadElectrodes)) && any(mask_e)
     res_m = (vi_mad_ref / gk - vh_ref) / med_vh;
     r_in = res_m(mask_e);
     mad_r = 1.4826 * median(abs(r_in - median(r_in)));
-    mask = mask_e & (abs(res_m) <= 3.5 * max(1e-12, mad_r));
+    mask = mask_e & (abs(res_m) <= 5.0 * max(1e-12, mad_r));
 else
     mask = mask_e;
 end
@@ -427,7 +427,7 @@ if has_real_ref
 
         short_thr = 0.15 * ref_base;
 
-        bad_open = bad_open | (has_drv & ((drv_min >= 0.85) | (drv_min > 8.0 * ref_base)));
+        bad_open = bad_open | (has_drv & ((drv_min >= 0.85) | (drv_min > 10.0 * ref_base)));
         bad_short = bad_short | (has_drv & ((drv_min <= 1e-4) | (drv_max < short_thr)));
 
         short_pair_rows = isfinite(ref_vec) & (ref_vec >= 0) & (ref_vec < short_thr) & ...
@@ -439,7 +439,7 @@ if has_real_ref
         end
 
         valid_hw_row = isfinite(ref_vec) & (ref_vec >= short_thr) & ...
-                       (ref_vec < 0.85 | ref_vec <= 8.0 * ref_base);
+                       (ref_vec < 0.85 | ref_vec <= 10.0 * ref_base);
     end
 end
 
