@@ -28,7 +28,7 @@ DEFAULT_CREATE_PIN             = True  # Whether to generate a wire/solder pin o
 DEFAULT_PIN_DIAMETER_MM        = 2.0   # Pin diameter (mm)
 DEFAULT_PIN_LENGTH_MM          = 5.0   # Pin length (mm)
 
-DEFAULT_DIR = r"C:\Users\hugo\OneDrive - Uppsala universitet\EIT\Forearm_Reconstruction\configs"
+DEFAULT_DIR = r"C:\Users\hugo\OneDrive - Uppsala universitet\EIT\ForearmReconstruction\configs"
 
 BOARD_SPECS = {
     1: ("EIT_Board_1_Blue",  (35, 110, 225)),

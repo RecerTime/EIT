@@ -16,7 +16,7 @@ track_dir = fileparts(mfilename('fullpath'));
 if isempty(track_dir); track_dir = pwd; end
 repo_root = fileparts(fileparts(fileparts(fileparts(fileparts(track_dir)))));
 
-addpath(fullfile(repo_root, 'Forearm_Reconstruction', 'functions'));
+addpath(fullfile(repo_root, 'ForearmReconstruction', 'functions'));
 run(fullfile(repo_root, 'eidors-v3.12-ng', 'eidors-v3.12-ng', 'eidors', 'eidors_startup.m'));
 
 tmp_cache = fullfile(track_dir, 'eidors_tmp');
@@ -24,7 +24,7 @@ if ~exist(tmp_cache, 'dir'); mkdir(tmp_cache); end
 eidors_cache('cache_path', tmp_cache);
 eidors_cache('cache_size', 4 * 1024^3);
 
-shared_path = fullfile(repo_root, 'Forearm_Reconstruction', 'measurements', '20261124_115523', 'experiments', 'shared_acq_forward.mat');
+shared_path = fullfile(repo_root, 'ForearmReconstruction', 'measurements', '20261124_115523', 'experiments', 'shared_acq_forward.mat');
 fprintf('[Track 4] Loading shared_acq_forward.mat...\n');
 load(shared_path, 'J_hom_acq', 'raw_meas', 'vh_hom_acq', 'fmdl_acq', 'd_bdry', 'd_elec', 'centroids', 'vols', 'sigma_gel', 'imgI_gt_acq');
 

@@ -3,7 +3,7 @@
 % This script executes the complete simulation and reconstruction pipeline,
 % generates publication-quality figures for all aspects of the model, and
 % exports both high-resolution PNGs (300 DPI) and interactive MATLAB .fig
-% files into 'Forearm_Reconstruction/figures/'.
+% files into 'ForearmReconstruction/figures/'.
 %
 % Figures generated:
 %   1. 3D Forearm FEM Mesh & 64-Electrode Array (with local refinement)

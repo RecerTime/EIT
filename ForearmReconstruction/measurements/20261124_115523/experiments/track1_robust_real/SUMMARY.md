@@ -1,6 +1,6 @@
 # Track 1 Summary: Hardware Fault Mitigation, Electrode Gain Calibration & Robust Real Inversion
 
-**Experiment Directory:** `Forearm_Reconstruction/measurements/20261124_115523/experiments/track1_robust_real/`  
+**Experiment Directory:** `ForearmReconstruction/measurements/20261124_115523/experiments/track1_robust_real/`  
 **Script:** `run_track1.m` (302 evaluated configurations across Tasks 1–4; `maxNumCompThreads(2)`, base MATLAB + EIDORS v3.12)  
 **Primary Reference Model:** `shared_acq_forward.mat` (`147,548` tetrahedral elements, `2,176` channels, $\sigma_{\text{gel}} = 0.140\ \text{S/m}$)
 

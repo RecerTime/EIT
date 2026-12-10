@@ -93,7 +93,7 @@ class MyWindow(QMainWindow, Ui_MainWindow):
     def _select_pattern_file(self):
         import os
         default_dir = os.path.abspath(os.path.join(
-            os.path.dirname(__file__), '..', 'Forearm_Reconstruction', 'electrode_placements', 'patterns'
+            os.path.dirname(__file__), '..', 'ForearmReconstruction', 'electrode_placements', 'patterns'
         ))
         start_dir = default_dir if os.path.isdir(default_dir) else ''
         filepath, _ = QFileDialog.getOpenFileName(self, 'Select Pattern CSV File', start_dir, 'CSV Files (*.csv);;All Files (*)')

@@ -1,6 +1,6 @@
 % RUN_CSV_RECONSTRUCTION
 % Unified reconstruction script for both real hardware measurement CSVs
-% (recorded by hostpc/control.py) and simulated measurement CSVs (written by
+% (recorded by HostPC/control.py) and simulated measurement CSVs (written by
 % write_measurement_csv.m).
 %
 % Both files follow the exact same CSV format:
@@ -26,7 +26,7 @@ cfg_csv = fullfile(curr_dir, 'configs', 'config_4x16_interleaved_renumbered.csv'
 pat_csv = fullfile(curr_dir, 'patterns', 'pattern_c2_comb_inring_diag_renumbered.csv');
 
 vh_csv = '';%fullfile(curr_dir, '..', 'measurements', 'sim', 'data_h.csv');
-vi_csv = fullfile(curr_dir, '..', 'Measurement Data/Gloopthe4th/fs250k,navgs2/data.csv');
+vi_csv = fullfile(curr_dir, '..', 'MeasurementData/Gloopthe4th/fs250k,navgs2/data.csv');
 
 freqs_sim = [473.02, 1022.34, 4974.37, 9979.25];%[73, 207, 5013, 10355];
 

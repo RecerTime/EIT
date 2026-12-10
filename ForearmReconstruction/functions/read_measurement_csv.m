@@ -1,7 +1,7 @@
 function meas_data = read_measurement_csv(data_csv_path, varargin)
 % READ_MEASUREMENT_CSV Read EIT measurement or simulation data from hardware-format CSV.
 %
-% Format (matching hostpc/control.py + Qlog.py + AD.py):
+% Format (matching HostPC/control.py + Qlog.py + AD.py):
 %   Row 1: filepath to the control pattern CSV (stim_id,src_elec,snk_elec,meas_pos_elec,meas_neg_elec)
 %   Rows 2..N+1: one row per row in the control CSV:
 %     - Preferred flat format (4*F columns):

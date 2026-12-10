@@ -1,9 +1,9 @@
 # Track 2 Summary: Complex Admittivity ($\sigma$ & $\varepsilon_r$) from Phase-Shift and Multi-Frequency Spectral Regression
 
-**Experiment Directory**: `Forearm_Reconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/`  
-**Primary Script**: [run_track2.m](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/Forearm_Reconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/run_track2.m)  
-**Benchmark Table**: [track2_summary.csv](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/Forearm_Reconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/track2_summary.csv) (83 runs)  
-**Best Saved Reconstruction**: [best_track2.mat](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/Forearm_Reconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_track2.mat)
+**Experiment Directory**: `ForearmReconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/`  
+**Primary Script**: [run_track2.m](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/ForearmReconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/run_track2.m)  
+**Benchmark Table**: [track2_summary.csv](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/ForearmReconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/track2_summary.csv) (83 runs)  
+**Best Saved Reconstruction**: [best_track2.mat](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/ForearmReconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_track2.mat)
 
 ---
 
@@ -93,12 +93,12 @@ Quadrature signal across `|V_h|` quartiles (`m_trim`, `N = 1586`):
 ---
 
 ## 4. Generated Deliverables
-- Comparison & dispersion plot: [track2_comparison.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/Forearm_Reconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/track2_comparison.png)
+- Comparison & dispersion plot: [track2_comparison.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/ForearmReconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/track2_comparison.png)
 - 6 standard measurement figures in `best_figures/`:
-  - [track2_best_3d_bones.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/Forearm_Reconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_figures/track2_best_3d_bones.png)
-  - [track2_best_cross_sections.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/Forearm_Reconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_figures/track2_best_cross_sections.png)
-  - [track2_best_abs_sigma_eps_coronal_xz.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/Forearm_Reconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_figures/track2_best_abs_sigma_eps_coronal_xz.png)
-  - [track2_best_abs_sigma_eps_axial_xy.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/Forearm_Reconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_figures/track2_best_abs_sigma_eps_axial_xy.png)
-  - [track2_best_abs_sigma_eps_5levels_xy.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/Forearm_Reconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_figures/track2_best_abs_sigma_eps_5levels_xy.png)
-  - [track2_best_voltages.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/Forearm_Reconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_figures/track2_best_voltages.png)
+  - [track2_best_3d_bones.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/ForearmReconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_figures/track2_best_3d_bones.png)
+  - [track2_best_cross_sections.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/ForearmReconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_figures/track2_best_cross_sections.png)
+  - [track2_best_abs_sigma_eps_coronal_xz.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/ForearmReconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_figures/track2_best_abs_sigma_eps_coronal_xz.png)
+  - [track2_best_abs_sigma_eps_axial_xy.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/ForearmReconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_figures/track2_best_abs_sigma_eps_axial_xy.png)
+  - [track2_best_abs_sigma_eps_5levels_xy.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/ForearmReconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_figures/track2_best_abs_sigma_eps_5levels_xy.png)
+  - [track2_best_voltages.png](file:///C:/Users/hugo/OneDrive%20-%20Uppsala%20universitet/EIT/ForearmReconstruction/measurements/20261124_115523/experiments/track2_complex_admittivity/best_figures/track2_best_voltages.png)
 - Private EIDORS cache `eidors_tmp/` removed after run completion.

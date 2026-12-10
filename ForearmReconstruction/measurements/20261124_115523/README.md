@@ -1,6 +1,6 @@
 # Hardware Measurement Session `20261124_115523`
 
-This directory stores the hardware-session metadata, electrode mapping, acquisition pattern, optimization experiments, and reconstructed visualizations for physical forearm-phantom measurement run `20261124_115523` (raw multi-frequency measurement CSV located in [`../../Measurement Data/20261124_115523/data.csv`](../../../Measurement%20Data/20261124_115523/data.csv)).
+This directory stores the hardware-session metadata, electrode mapping, acquisition pattern, optimization experiments, and reconstructed visualizations for physical forearm-phantom measurement run `20261124_115523` (raw multi-frequency measurement CSV located in [`../../MeasurementData/20261124_115523/data.csv`](../../../MeasurementData/20261124_115523/data.csv)).
 
 ---
 

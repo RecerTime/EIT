@@ -1,6 +1,6 @@
 # Forearm EIT Simulation, Benchmark & Reconstruction Suite
 
-Welcome to `Forearm_Reconstruction` — the unified 3D Electrical Impedance Tomography (EIT) modeling, optimization, and experimental reconstruction workspace for forearm imaging.
+Welcome to `ForearmReconstruction` — the unified 3D Electrical Impedance Tomography (EIT) modeling, optimization, and experimental reconstruction workspace for forearm imaging.
 
 ---
 
@@ -27,25 +27,25 @@ Welcome to `Forearm_Reconstruction` — the unified 3D Electrical Impedance Tomo
 Open MATLAB at the repository root (with `eidors_startup.m` available) and run:
 
 ```matlab
-run('Forearm_Reconstruction/run_csv_reconstruction.m')
+run('ForearmReconstruction/run_csv_reconstruction.m')
 ```
 
 Or call the unified reconstruction API directly:
 
 ```matlab
-addpath('Forearm_Reconstruction/functions');
+addpath('ForearmReconstruction/functions');
 run('eidors-v3.12-ng/eidors-v3.12-ng/eidors/eidors_startup.m');
 
 % Two-measurement difference EIT (homogeneous reference CSV + target CSV):
 [imgr, fmdl, vh_data, vi_data, stats] = reconstruct_from_measurement_csv( ...
     'path/to/vh.csv', 'path/to/vi.csv', ...
-    'ConfigCSV', 'Forearm_Reconstruction/configs/config_hcp_rhombic_lattice.csv');
+    'ConfigCSV', 'ForearmReconstruction/configs/config_hcp_rhombic_lattice.csv');
 
 % Optimized single-measurement absolute complex EIT (pass '' for vh_csv_path):
 [imgr, fmdl, vh_data, vi_data, stats] = reconstruct_from_measurement_csv( ...
-    '', 'Measurement Data/20261124_115523/data.csv', ...
-    'ConfigCSV', 'Forearm_Reconstruction/measurements/20261124_115523/config_4x16_acquired_mapping.csv', ...
-    'ControlCSV', 'Forearm_Reconstruction/patterns/pattern_c2_comb_inring_diag_renumbered.csv', ...
+    '', 'MeasurementData/20261124_115523/data.csv', ...
+    'ConfigCSV', 'ForearmReconstruction/measurements/20261124_115523/config_4x16_acquired_mapping.csv', ...
+    'ControlCSV', 'ForearmReconstruction/patterns/pattern_c2_comb_inring_diag_renumbered.csv', ...
     'BackgroundSigma', 0.140, 'MultiFreqHFAvg', true, ...
     'AutoPruneElectrodes', true, 'GainCalibration', 'loggain64', ...
     'ReconMethod', 'robust_tv_gn', 'AbsoluteIterations', 3, ...
@@ -68,16 +68,16 @@ run('eidors-v3.12-ng/eidors-v3.12-ng/eidors/eidors_startup.m');
 ### 2. Run a Forward Simulation Stored in Hardware CSV Format
 
 ```matlab
-fmdl = build_placement_mesh('Forearm_Reconstruction/configs/config_hcp_rhombic_lattice.csv');
-pat_csv = 'Forearm_Reconstruction/patterns/pattern_c9_comb_diag_diam.csv';
+fmdl = build_placement_mesh('ForearmReconstruction/configs/config_hcp_rhombic_lattice.csv');
+pat_csv = 'ForearmReconstruction/patterns/pattern_c9_comb_diag_diam.csv';
 fmdl.stimulation = load_eidors_pattern_from_csv(pat_csv, 64);
 
 [imgH, imgI, ~] = forearm_simulate_bones(fmdl);
 vh = fwd_solve(imgH);
 vi = fwd_solve(imgI);
 
-write_measurement_csv('Forearm_Reconstruction/sim_csv/sim_vh.csv', pat_csv, vh.meas, 1000);
-write_measurement_csv('Forearm_Reconstruction/sim_csv/sim_vi.csv', pat_csv, vi.meas, 1000);
+write_measurement_csv('ForearmReconstruction/sim_csv/sim_vh.csv', pat_csv, vh.meas, 1000);
+write_measurement_csv('ForearmReconstruction/sim_csv/sim_vi.csv', pat_csv, vi.meas, 1000);
 ```
 
 ---

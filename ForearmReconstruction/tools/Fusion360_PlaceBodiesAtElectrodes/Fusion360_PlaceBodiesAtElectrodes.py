@@ -35,7 +35,7 @@ import adsk.fusion
 
 CMD_ID = 'EIT_PlaceBodiesAtElectrodes'
 CMD_NAME = 'Place Bodies at EIT Electrodes'
-DEFAULT_DIR = r"C:\Users\hugo\OneDrive - Uppsala universitet\EIT\Forearm_Reconstruction\configs"
+DEFAULT_DIR = r"C:\Users\hugo\OneDrive - Uppsala universitet\EIT\ForearmReconstruction\configs"
 
 BOARD_SPECS = {
     1: ("EIT_Board_1_Blue",  (35, 110, 225)),

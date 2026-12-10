@@ -1,7 +1,7 @@
 %% run_track1.m
 % Track 1: Hardware Fault Mitigation, Electrode Gain Calibration & Robust Real Inversion
 % Self-contained benchmark inside:
-%   Forearm_Reconstruction/measurements/20261124_115523/experiments/track1_robust_real/
+%   ForearmReconstruction/measurements/20261124_115523/experiments/track1_robust_real/
 %
 % Uses base MATLAB + EIDORS only (no Statistics or Image Processing Toolbox).
 
