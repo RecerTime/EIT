@@ -8,7 +8,7 @@ function meas_data = read_measurement_csv(data_csv_path, varargin)
 %         freq0, rms0, ref0, phase0, freq1, rms1, ref1, phase1, ...
 %     - Legacy 4-column format (supported for backward compatibility):
 %         rms_total, "[freq0 ...]", "[amp0 ...]", "[phase0 ...]"
-%     Empty rows ("") indicate skipped measurements (e.g. meas_pos == inj_src).
+%     NaN-filled rows (freq0,NaN,NaN,NaN,...) or empty rows ("") indicate skipped/excluded measurements.
 %
 % Syntax:
 %   meas_data = read_measurement_csv(data_csv_path)
@@ -132,7 +132,7 @@ if numel(data_records) ~= n_ctrl
 end
 
 n_rows = min(numel(data_records), n_ctrl);
-valid_mask = false(n_rows, 1);
+valid_mask = false(n_ctrl, 1);
 rms_cell   = cell(n_rows, 1);
 freq_cell  = cell(n_rows, 1);
 amp_cell   = cell(n_rows, 1);
@@ -237,23 +237,30 @@ end
 stim = build_eidors_stim(stim_id_all(valid_idx), src_all(valid_idx), ...
                          snk_all(valid_idx), mpos_all(valid_idx), mneg_all(valid_idx), n_elecs);
 
+% Infer electrodes excluded mid-scan by hardware limits (which write blank or NaN rows
+% from the violation point onward, leaving earlier sense rows of those electrodes unblanked)
+hw_excl = infer_hardware_excluded_electrodes(src_all, snk_all, mpos_all, mneg_all, valid_mask, n_elecs);
+
 meas_data = struct();
-meas_data.data_csv      = data_csv_path;
-meas_data.control_csv   = ctrl_path;
-meas_data.stim          = stim;
-meas_data.rms           = amp_mat;
-meas_data.rms_total     = rms_vec;
-meas_data.freqs         = freqs_vec;
-meas_data.amp           = amp_mat;
-meas_data.ref           = ref_mat;
-meas_data.phase_diff    = phase_mat;
-meas_data.complex_v     = complex_mat;
-meas_data.meas          = meas_vec;
-meas_data.valid_mask    = valid_mask;
-meas_data.src_elec      = src_all(valid_idx);
-meas_data.snk_elec      = snk_all(valid_idx);
-meas_data.meas_pos_elec = mpos_all(valid_idx);
-meas_data.meas_neg_elec = mneg_all(valid_idx);
+meas_data.data_csv               = data_csv_path;
+meas_data.control_csv            = ctrl_path;
+meas_data.stim                   = stim;
+meas_data.rms                    = amp_mat;
+meas_data.rms_total              = rms_vec;
+meas_data.freqs                  = freqs_vec;
+meas_data.amp                    = amp_mat;
+meas_data.ref                    = ref_mat;
+meas_data.phase_diff             = phase_mat;
+meas_data.complex_v              = complex_mat;
+meas_data.meas                   = meas_vec;
+meas_data.valid_mask             = valid_mask;
+meas_data.n_pattern_rows         = n_ctrl;
+meas_data.n_skipped_rows         = n_ctrl - M_valid;
+meas_data.hw_excluded_electrodes = hw_excl;
+meas_data.src_elec               = src_all(valid_idx);
+meas_data.snk_elec               = snk_all(valid_idx);
+meas_data.meas_pos_elec          = mpos_all(valid_idx);
+meas_data.meas_neg_elec          = mneg_all(valid_idx);
 end
 
 %% ------------------------------------------------------------------------
@@ -321,6 +328,91 @@ for s = 1:n_stims
     end
     stim(s).meas_pattern = mp;
 end
+end
+
+%% ------------------------------------------------------------------------
+function hw_excl = infer_hardware_excluded_electrodes(src_all, snk_all, mpos_all, mneg_all, valid_mask, n_elecs)
+% INFER_HARDWARE_EXCLUDED_ELECTRODES Recover electrodes excluded live during hardware acquisition
+% from blank or NaN rows in data.csv so earlier measurement rows touching them can also be pruned.
+hw_excl = [];
+n_ctrl = numel(valid_mask);
+if n_ctrl == 0 || all(valid_mask)
+    return;
+end
+
+elecs_all = double([src_all(:), snk_all(:), mpos_all(:), mneg_all(:)]);
+col_skip = (elecs_all(:,1) == elecs_all(:,3)) | (elecs_all(:,2) == elecs_all(:,4));
+if ~any(~valid_mask & ~col_skip)
+    return;
+end
+
+last_val = zeros(n_elecs, 1);
+for e = 1:n_elecs
+    idx = find(valid_mask & any(elecs_all == e, 2), 1, 'last');
+    if ~isempty(idx)
+        last_val(e) = idx;
+    end
+end
+
+healthy_drv = false(n_elecs, 1);
+excluded    = false(n_elecs, 1);
+
+i = 1;
+while i <= n_ctrl
+    s = elecs_all(i, 1);
+    k = elecs_all(i, 2);
+    j = i;
+    while j <= n_ctrl && elecs_all(j, 1) == s && elecs_all(j, 2) == k
+        j = j + 1;
+    end
+
+    for r = i:(j - 1)
+        if col_skip(r)
+            continue;
+        end
+        mp = elecs_all(r, 3);
+        mn = elecs_all(r, 4);
+        if valid_mask(r)
+            if s >= 1 && s <= n_elecs; healthy_drv(s) = true; end
+            if k >= 1 && k <= n_elecs; healthy_drv(k) = true; end
+        else
+            row_e = [s, k, mp, mn];
+            row_e = row_e(row_e >= 1 & row_e <= n_elecs);
+            if any(excluded(row_e))
+                continue;
+            end
+            rest_idx = r:(j - 1);
+            rest_non_col = rest_idx(~col_skip(rest_idx));
+            if numel(rest_non_col) >= 2 && all(~valid_mask(rest_non_col))
+                % Drive-side limit violation on (s, k)
+                pair_drv = unique([s, k], 'stable');
+                pair_drv = pair_drv(pair_drv >= 1 & pair_drv <= n_elecs);
+                unv = pair_drv(~healthy_drv(pair_drv));
+                if numel(unv) == 1
+                    culprits = unv;
+                else
+                    culprits = pair_drv(last_val(pair_drv) < r);
+                    if isempty(culprits)
+                        culprits = pair_drv;
+                    end
+                end
+            else
+                % Measurement-pair limit violation on (mp, mn)
+                pair_mea = unique([mp, mn], 'stable');
+                pair_mea = pair_mea(pair_mea >= 1 & pair_mea <= n_elecs);
+                culprits = pair_mea(last_val(pair_mea) < r);
+            end
+            if ~isempty(culprits)
+                excluded(culprits) = true;
+                healthy_drv(culprits) = false;
+            end
+        end
+    end
+    i = j;
+end
+
+hw_excl = find(excluded)';
+if isempty(hw_excl); hw_excl = []; end
 end
 
 %% ------------------------------------------------------------------------

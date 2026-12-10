@@ -23,13 +23,18 @@ ACQ_TIMEOUT = 2.0  # Single-frame acquisition timeout (s)
 # Hard hardware-safety & physics operating bounds
 MAX_WAVE_AMP_V = 0.6      # Matches XTR305 1 mA/V -> <= 0.6 mA_pk total current limit
 MAX_FREQ_HZ = 10_000.0    # Stay within the alpha-dispersion regime (<= 10 kHz)
-DEFAULT_SAMPLE_RATE_HZ = 500_000
+DEFAULT_SAMPLE_RATE_HZ = 250_000
+MIN_SAMPLE_RATE_HZ = 25_000     # > 2 * MAX_FREQ_HZ for clean Nyquist margin
+MAX_SAMPLE_RATE_HZ = 5_000_000  # Keeps >= 1 full cycle of ~473 Hz inside 16384 samples
 DEFAULT_N_SAMPLES = 16384
 # Exact DFT bin indices at 250 kS/s / 16384 pts (df = 15.258789 Hz),
 # chosen >= 20 Hz away from all 50 Hz mains harmonics and <= 10 kHz:
 #   31 -> 473.02 Hz, 67 -> 1022.34 Hz, 326 -> 4974.37 Hz, 654 -> 9979.25 Hz
-DEFAULT_COHERENT_BINS = [31/2, 67/2, 326/2, 654/2]
-
+DEFAULT_COHERENT_BINS = (31, 67, 326, 654)
+DEFAULT_TARGET_FREQS_HZ = tuple(
+    k * (float(DEFAULT_SAMPLE_RATE_HZ) / int(DEFAULT_N_SAMPLES))
+    for k in DEFAULT_COHERENT_BINS
+)
 
 
 def snap_to_coherent_freq(freq_hz, sample_rate=DEFAULT_SAMPLE_RATE_HZ, n_samples=DEFAULT_N_SAMPLES, max_freq_hz=MAX_FREQ_HZ):
@@ -46,8 +51,14 @@ def snap_to_coherent_freq(freq_hz, sample_rate=DEFAULT_SAMPLE_RATE_HZ, n_samples
 
 def build_default_coherent_freqs(sample_rate=DEFAULT_SAMPLE_RATE_HZ, n_samples=DEFAULT_N_SAMPLES):
     """Return the default 4 integer-cycle coherent frequencies in the alpha-dispersion band."""
-    df = float(sample_rate) / int(n_samples)
-    freqs = [k * df for k in DEFAULT_COHERENT_BINS]
+    if float(sample_rate) == float(DEFAULT_SAMPLE_RATE_HZ) and int(n_samples) == int(DEFAULT_N_SAMPLES):
+        df = float(sample_rate) / int(n_samples)
+        freqs = [k * df for k in DEFAULT_COHERENT_BINS]
+    else:
+        freqs = [
+            snap_to_coherent_freq(f_target, sample_rate=sample_rate, n_samples=n_samples, max_freq_hz=MAX_FREQ_HZ)
+            for f_target in DEFAULT_TARGET_FREQS_HZ
+        ]
     for f in freqs:
         if f <= 0 or f > MAX_FREQ_HZ or f >= 0.5 * sample_rate:
             raise ValueError(f"Default coherent frequency {f} Hz exceeds hardware limits.")
@@ -86,6 +97,11 @@ class Qad(QObject):
         tone_settle_s=0.006,
         min_settle_cycles=3.0,
         n_averages=2,
+        limits_enabled=True,
+        ref_max_v=0.16,
+        rms_min_mv=0.0,
+        rms_max_mv=1.0,
+        limit_freq_index=-1,
         dwf_lib=None,
         parent=None,
     ):
@@ -122,6 +138,181 @@ class Qad(QObject):
         self._use_single_mode = True
         self._last_data = {0: None, 1: None}
         self.last_timing = self._empty_timing()
+
+        # Pre-measurement bad-electrode exclusion limits (0 or None disables an individual bound;
+        # capped at hardware MAX_WAVE_AMP_V = 0.6 V / 600 mV)
+        self.limits_enabled = bool(limits_enabled)
+        self.ref_max_v = self._normalize_limit(ref_max_v, MAX_WAVE_AMP_V)
+        self.rms_min_mv = self._normalize_limit(rms_min_mv, MAX_WAVE_AMP_V * 1e3)
+        self.rms_max_mv = self._normalize_limit(rms_max_mv, MAX_WAVE_AMP_V * 1e3)
+        self.limit_freq_index = int(limit_freq_index)
+
+    @staticmethod
+    def _normalize_limit(val, max_val=None):
+        if val is None:
+            return None
+        val = float(val)
+        if not (math.isfinite(val) and val > 0.0):
+            return None
+        if max_val is not None:
+            val = min(val, float(max_val))
+        return val
+
+    def set_electrode_limits(
+        self,
+        enabled=None,
+        ref_max_v=None,
+        rms_min_mv=None,
+        rms_max_mv=None,
+        freq_index=None,
+    ):
+        """Configure pre-measurement Ref (V) and differential RMS (mV) limits for live electrode exclusion."""
+        if enabled is not None:
+            self.limits_enabled = bool(enabled)
+        if ref_max_v is not None:
+            self.ref_max_v = self._normalize_limit(ref_max_v, MAX_WAVE_AMP_V)
+        if rms_min_mv is not None:
+            self.rms_min_mv = self._normalize_limit(rms_min_mv, MAX_WAVE_AMP_V * 1e3)
+        if rms_max_mv is not None:
+            self.rms_max_mv = self._normalize_limit(rms_max_mv, MAX_WAVE_AMP_V * 1e3)
+        if freq_index is not None:
+            self.limit_freq_index = int(freq_index)
+
+        ref_str = f"{self.ref_max_v:.4f} V" if self.ref_max_v is not None else "Off"
+        rms_min_str = f"{self.rms_min_mv:.4f} mV" if self.rms_min_mv is not None else "Off"
+        rms_max_str = f"{self.rms_max_mv:.4f} mV" if self.rms_max_mv is not None else "Off"
+        state_str = "ENABLED" if self.limits_enabled else "DISABLED"
+        self.log(
+            f"Electrode limits {state_str}: Ref max={ref_str}, "
+            f"RMS min={rms_min_str}, RMS max={rms_max_str}"
+        )
+
+    def set_sample_rate(self, sample_rate_hz):
+        """Update the AD3 ADC sample rate (Hz) and re-snap coherent excitation frequencies.
+
+        Can be called before or after adinit(); if the device is already open, reconfigures
+        FDwfAnalogInFrequencySet immediately.
+        """
+        fs = float(sample_rate_hz)
+        if not math.isfinite(fs) or fs < MIN_SAMPLE_RATE_HZ or fs > MAX_SAMPLE_RATE_HZ:
+            raise ValueError(
+                f"Sample rate {sample_rate_hz} Hz must be in [{MIN_SAMPLE_RATE_HZ}, {MAX_SAMPLE_RATE_HZ}] Hz."
+            )
+
+        self.sample_rate = fs
+        if self.is_initialized:
+            self.dwf.FDwfAnalogInFrequencySet(self.hdwf, c_double(self.sample_rate))
+            actual_fs = c_double()
+            self.dwf.FDwfAnalogInFrequencyGet(self.hdwf, byref(actual_fs))
+            if actual_fs.value > 0:
+                self.sample_rate = float(actual_fs.value)
+            if not self._use_single_mode:
+                self.dwf.FDwfAnalogInRecordLengthSet(
+                    self.hdwf, c_double(self.n_samples / self.sample_rate)
+                )
+
+        self.exc_fs = self.sample_rate
+        self.exc_freqs = self._resolve_freqs(self._requested_freqs, self.sample_rate, self.n_samples)
+        frame_ms = 1000.0 * self.n_samples / self.sample_rate
+        self.log(
+            f"Sample rate set to {self.sample_rate:.2f} Hz ({frame_ms:.2f} ms/frame), "
+            f"coherent_freqs={[round(f, 2) for f in self.exc_freqs]}"
+        )
+
+    def check_result_limits(self, result):
+        """Evaluate one flat adgetResult() row [freq0, rms0, ref0, phase0, ...] against configured limits.
+
+        Checks the monitored frequency (default highest frequency, index -1, matching the
+        reconstruction pipeline). Returns a dict describing any limit violations.
+        """
+        verdict = {
+            'enabled': self.limits_enabled,
+            'violated': False,
+            'ref_exceeded': False,
+            'rms_low': False,
+            'rms_high': False,
+            'invalid': False,
+            'freq_hz': 0.0,
+            'rms_mv': 0.0,
+            'ref_v': 0.0,
+            'reasons': [],
+        }
+        if not self.limits_enabled or not result or len(result) < 4:
+            return verdict
+
+        n_freqs = len(result) // 4
+        idx = self.limit_freq_index
+        if idx < 0:
+            idx = n_freqs + idx
+        idx = max(0, min(n_freqs - 1, idx))
+
+        base = idx * 4
+        freq_hz = float(result[base])
+        rms_v = float(result[base + 1])
+        ref_v = float(result[base + 2])
+        rms_mv = rms_v * 1e3
+
+        verdict['freq_hz'] = freq_hz
+        verdict['rms_mv'] = rms_mv
+        verdict['ref_v'] = ref_v
+
+        if not (math.isfinite(rms_v) and math.isfinite(ref_v)):
+            verdict['invalid'] = True
+            verdict['violated'] = True
+            verdict['reasons'].append("non-finite measurement (NaN/Inf)")
+            return verdict
+
+        if self.ref_max_v is not None and ref_v > self.ref_max_v:
+            verdict['ref_exceeded'] = True
+            verdict['reasons'].append(f"ref={ref_v:.4f} V > {self.ref_max_v:.4f} V limit")
+
+        if self.rms_min_mv is not None and rms_mv < self.rms_min_mv:
+            verdict['rms_low'] = True
+            verdict['reasons'].append(f"rms={rms_mv:.4f} mV < {self.rms_min_mv:.4f} mV limit")
+
+        if self.rms_max_mv is not None and rms_mv > self.rms_max_mv:
+            verdict['rms_high'] = True
+            verdict['reasons'].append(f"rms={rms_mv:.4f} mV > {self.rms_max_mv:.4f} mV limit")
+
+        verdict['violated'] = (
+            verdict['ref_exceeded'] or verdict['rms_low'] or verdict['rms_high']
+        )
+        return verdict
+
+    @staticmethod
+    def select_faulty_electrodes(inj_pair, meas_pair, verdict, healthy_drive, healthy_meas):
+        """Determine which electrode(s) to exclude given a limit-check verdict.
+
+        - Drive-side faults (ref exceeded or non-finite) are attributed to inj_pair only so
+          innocent measurement electrodes are not blamed for a bad drive contact.
+        - Differential RMS faults (with healthy ref) are attributed to meas_pair.
+        - If exactly one electrode in the offending pair has already been verified healthy
+          in earlier measurements, only the unverified partner is excluded; otherwise both
+          electrodes in the offending pair are excluded.
+
+        Returns:
+            (newly_excluded: list[tuple[int, str]], drive_ok: bool, meas_ok: bool)
+        """
+        if not verdict or not verdict.get('violated'):
+            return [], True, True
+
+        inj_src, inj_snk = int(inj_pair[0]), int(inj_pair[1])
+        meas_pos, meas_neg = int(meas_pair[0]), int(meas_pair[1])
+        freq_tag = f"{verdict['freq_hz']:.1f} Hz"
+        detail = "; ".join(verdict['reasons'])
+
+        if verdict.get('ref_exceeded') or verdict.get('invalid'):
+            pair = [inj_src] if inj_src == inj_snk else [inj_src, inj_snk]
+            unverified = [e for e in pair if e not in healthy_drive]
+            culprits = unverified if len(unverified) == 1 else pair
+            reason = f"{freq_tag} | {detail} (Inj {inj_src}-{inj_snk})"
+            return [(e, reason) for e in culprits], False, False
+
+        pair = [meas_pos] if meas_pos == meas_neg else [meas_pos, meas_neg]
+        unverified = [e for e in pair if e not in healthy_meas]
+        culprits = unverified if len(unverified) == 1 else pair
+        reason = f"{freq_tag} | {detail} (Meas {meas_pos}-{meas_neg}, Inj {inj_src}-{inj_snk})"
+        return [(e, reason) for e in culprits], True, False
 
     @staticmethod
     def _empty_timing():

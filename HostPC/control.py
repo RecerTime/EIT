@@ -1,6 +1,7 @@
+import csv
+import math
 import time
 import traceback
-import csv
 from typing import Optional
 
 from PyQt6.QtCore import QObject, pyqtSignal
@@ -23,6 +24,8 @@ class Control(QObject):
     sig_ad_status = pyqtSignal(bool)
     sig_serial_done = pyqtSignal(bool)
     sig_pattern_loaded = pyqtSignal(bool, int)
+    sig_electrode_excluded = pyqtSignal(int, str)
+    sig_excluded_reset = pyqtSignal()
 
     def __init__(self, logger, parent=None, csv_filepath: Optional[str] = None):
         super().__init__(parent)
@@ -100,6 +103,22 @@ class Control(QObject):
         self.elec_per_board = max(1, int(elec_per_board))
         self.sig_log.emit(f"elec_per_board set to {self.elec_per_board}")
 
+    def set_electrode_limits(self, enabled: bool, ref_max_v: float, rms_min_mv: float, rms_max_mv: float):
+        if hasattr(self.ad, "set_electrode_limits"):
+            self.ad.set_electrode_limits(
+                enabled=enabled,
+                ref_max_v=ref_max_v,
+                rms_min_mv=rms_min_mv,
+                rms_max_mv=rms_max_mv,
+            )
+
+    def set_sample_rate(self, sample_rate_hz: int):
+        if hasattr(self.ad, "set_sample_rate"):
+            try:
+                self.ad.set_sample_rate(sample_rate_hz)
+            except Exception as e:
+                self.sig_log.emit(f"Invalid sample rate ({sample_rate_hz} Hz): {e}")
+
     def default_measuremet(self):
         n_boards = max(1, int(self.measurement_boards))
         n_epb = max(1, int(self.elec_per_board))
@@ -166,6 +185,11 @@ class Control(QObject):
 
         try:
             cnt = 0
+            excluded_electrodes: set[int] = set()
+            healthy_drive: set[int] = set()
+            healthy_meas: set[int] = set()
+            skipped_excluded_count = 0
+            self.sig_excluded_reset.emit()
             positions = list(zip(self.position_up, self.position_down)) if self.use_stepper else [(0, 0)]
 
             with timer.csv_header():
@@ -173,8 +197,10 @@ class Control(QObject):
                     self.logger.writeMeasurementRow([self.csv_filepath])
 
                 header_row = []
-                for k in range(len(self.ad.exc_freqs)):
+                nan_row = []
+                for k, freq_hz in enumerate(self.ad.exc_freqs):
                     header_row.extend([f"freq{k}", f"rms{k}", f"ref{k}", f"phase{k}"])
+                    nan_row.extend([freq_hz, "NaN", "NaN", "NaN"])
                 if header_row:
                     self.logger.writeMeasurementRow(header_row)
 
@@ -194,35 +220,96 @@ class Control(QObject):
                         percent = int(cnt / self.measure_total * 100) if self.measure_total else 0
                         timer.begin_row(cnt, pos_idx, stim_idx, pair_idx, inj_src, inj_snk, meas_pos, meas_neg)
 
+                        if (
+                            inj_src in excluded_electrodes
+                            or inj_snk in excluded_electrodes
+                            or meas_pos in excluded_electrodes
+                            or meas_neg in excluded_electrodes
+                        ):
+                            skipped_excluded_count += 1
+                            with timer.stage("csv_write"):
+                                self.logger.writeMeasurementRow(nan_row)
+                            with timer.stage("ui_emit"):
+                                self.UIupdate.emit(
+                                    cnt, pos_up, pos_down,
+                                    inj_src, inj_snk, meas_pos, meas_neg,
+                                    percent, stim_idx, pair_idx, 0.0
+                                )
+                            timer.finish_row()
+                            continue
+
                         if self.use_stepper:
                             with timer.stage("stepper"):
                                 self.modbus.motorSetPos(101, pos_up, 50, pos_down, 50)
                                 while self.modbus.motorGetStatus(101) != 0xFFFF:
                                     time.sleep(0.1)
 
+                        used_addrs = []
+                        if (inj_src - 1) % self.measurement_boards not in used_addrs: used_addrs.append((inj_src - 1) % self.measurement_boards)
+                        if (inj_snk - 1) % self.measurement_boards not in used_addrs: used_addrs.append((inj_snk - 1) % self.measurement_boards)
+                        if (meas_pos - 1) % self.measurement_boards not in used_addrs: used_addrs.append((meas_pos - 1) % self.measurement_boards)
+                        if (meas_neg - 1) % self.measurement_boards not in used_addrs: used_addrs.append((meas_neg - 1) % self.measurement_boards)
+                        
                         with timer.stage("modbus_reset"):
-                            for addr in range(self.measurement_boards):
+                            for addr in used_addrs:
                                 self.modbus.CrossPointReset(addr)
 
-# TODO: Try set inject crosspoint only at injection change
                         with timer.stage("modbus_connect"):
-                            self.modbus.CrossPointConnect((inj_src - 1) % self.measurement_boards, (inj_src - 1) // self.measurement_boards, 1 - 1)
-                            self.modbus.CrossPointConnect((meas_pos - 1) % self.measurement_boards, (meas_pos - 1) // self.measurement_boards, 7 - 1)
-                            self.modbus.CrossPointConnect((inj_snk - 1) % self.measurement_boards, (inj_snk - 1) // self.measurement_boards, 3 - 1)
-                            self.modbus.CrossPointConnect((meas_neg - 1) % self.measurement_boards, (meas_neg - 1) // self.measurement_boards, 5 - 1)
+                            if (inj_src - 1) % self.measurement_boards in used_addrs:
+                                self.modbus.CrossPointConnect((inj_src - 1) % self.measurement_boards, (inj_src - 1) // self.measurement_boards, 1 - 1)
+                            if (meas_pos - 1) % self.measurement_boards in used_addrs:
+                                self.modbus.CrossPointConnect((meas_pos - 1) % self.measurement_boards, (meas_pos - 1) // self.measurement_boards, 7 - 1)
+                            if (inj_snk - 1) % self.measurement_boards in used_addrs:
+                                self.modbus.CrossPointConnect((inj_snk - 1) % self.measurement_boards, (inj_snk - 1) // self.measurement_boards, 3 - 1)
+                            if (meas_neg - 1) % self.measurement_boards in used_addrs:
+                                self.modbus.CrossPointConnect((meas_neg - 1) % self.measurement_boards, (meas_neg - 1) // self.measurement_boards, 5 - 1)
 
                         if meas_pos == inj_src or meas_neg == inj_snk:
-                            result: list = []
+                            result: list = nan_row
                         else:
                             result = self.ad.adgetResult()
                             timer.record_ad_timing(self.ad)
+
+                            if hasattr(self.ad, "check_result_limits"):
+                                verdict = self.ad.check_result_limits(result)
+                                if verdict["enabled"]:
+                                    newly_bad, drive_ok, meas_ok = self.ad.select_faulty_electrodes(
+                                        (inj_src, inj_snk),
+                                        (meas_pos, meas_neg),
+                                        verdict,
+                                        healthy_drive,
+                                        healthy_meas,
+                                    )
+                                    if drive_ok:
+                                        healthy_drive.add(inj_src)
+                                        healthy_drive.add(inj_snk)
+                                    if meas_ok:
+                                        healthy_meas.add(meas_pos)
+                                        healthy_meas.add(meas_neg)
+                                    for bad_e, reason in newly_bad:
+                                        if bad_e not in excluded_electrodes:
+                                            excluded_electrodes.add(bad_e)
+                                            healthy_drive.discard(bad_e)
+                                            healthy_meas.discard(bad_e)
+                                            self.sig_electrode_excluded.emit(bad_e, reason)
+                                    if verdict["violated"]:
+                                        result = nan_row
+
+                            rms_ui = 0.0
+                            if len(result) > 1:
+                                try:
+                                    val = float(result[1])
+                                    if math.isfinite(val):
+                                        rms_ui = val
+                                except (TypeError, ValueError):
+                                    rms_ui = 0.0
 
                             with timer.stage("ui_emit"):
                                 self.UIupdate.emit(
                                     cnt, pos_up, pos_down,
                                     inj_src, inj_snk, meas_pos, meas_neg,
                                     percent, stim_idx, pair_idx,
-                                    float(result[1]) if len(result) > 1 else 0.0
+                                    rms_ui
                                 )
 
                         with timer.stage("csv_write"):
@@ -243,6 +330,16 @@ class Control(QObject):
                     stim_msg = timer.format_stim_progress(stim_idx, total_stims, cnt)
                     if stim_msg:
                         self.sig_log.emit(stim_msg)
+
+            if getattr(self.ad, "limits_enabled", False):
+                if excluded_electrodes:
+                    self.sig_log.emit(
+                        f"Bad-electrode exclusion summary: removed {len(excluded_electrodes)} electrode(s) "
+                        f"{sorted(excluded_electrodes)}, skipped {skipped_excluded_count}/{self.measure_total} "
+                        f"remaining measurement(s)."
+                    )
+                else:
+                    self.sig_log.emit("Bad-electrode exclusion summary: 0 electrodes excluded.")
         except Exception as e:
             self.sig_log.emit(f"Measurement error: {e}\n{traceback.format_exc()}")
         finally:
