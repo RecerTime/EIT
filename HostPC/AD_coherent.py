@@ -100,7 +100,7 @@ class Qad(QObject):
         limits_enabled=True,
         ref_max_v=0.16,
         rms_min_mv=0.0,
-        rms_max_mv=1.0,
+        rms_max_mv=0.0,
         limit_freq_index=-1,
         dwf_lib=None,
         parent=None,
