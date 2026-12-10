@@ -10,7 +10,7 @@ eidors*/
 # ==============================================================================
 **/mesh_cache/
 **/cache/
-/Forearm_Reconstruction/forearm_fmdl.mat
+/ForearmReconstruction/forearm_fmdl.mat
 
 __pycache__/
 *.py[codz]
@@ -40,4 +40,4 @@ best_*.mat
 shared_acq_forward.mat
 
 # Keep Fusion 360 add-in/script manifests tracked (overrides Python *.manifest exclude)
-!Forearm_Reconstruction/tools/**/*.manifest
+!ForearmReconstruction/tools/**/*.manifest
