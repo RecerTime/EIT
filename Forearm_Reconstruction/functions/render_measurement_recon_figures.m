@@ -23,17 +23,19 @@ addRequired(p, 'prefix', @(x) ischar(x) || isstring(x));
 addParameter(p, 'BkgSigma', 0.140, @isnumeric);
 addParameter(p, 'DeltaEps', [], @isnumeric);
 addParameter(p, 'BkgEpsR', 80.0, @isnumeric);
+addParameter(p, 'ShowReference', true, @(x) islogical(x) || isnumeric(x));
 addParameter(p, 'TagTitle', 'Real Measurement Reconstruction', @(x) ischar(x) || isstring(x));
 parse(p, fmdl, imgI_gt, imgr, vh_in, vi_in, out_dir, prefix, varargin{:});
 
-out_dir = char(p.Results.out_dir);
-prefix  = char(p.Results.prefix);
-bkg_sig = p.Results.BkgSigma;
-d_eps   = p.Results.DeltaEps;
+out_dir  = char(p.Results.out_dir);
+prefix   = char(p.Results.prefix);
+bkg_sig  = p.Results.BkgSigma;
+d_eps    = p.Results.DeltaEps;
 if isempty(d_eps) && isfield(imgr, 'delta_eps_r') && ~isempty(imgr.delta_eps_r)
     d_eps = imgr.delta_eps_r;
 end
-bkg_eps = p.Results.BkgEpsR;
+bkg_eps  = p.Results.BkgEpsR;
+show_ref = logical(p.Results.ShowReference);
 tag_ttl = char(p.Results.TagTitle);
 tag_ttl_tex = strrep(strrep(tag_ttl, '\_', '_'), '_', '\_');
 
@@ -45,7 +47,7 @@ end
 
 if ~exist(out_dir, 'dir'); mkdir(out_dir); end
 
-if isempty(imgI_gt)
+if isempty(imgI_gt) && (~is_tank || show_ref)
     if is_tank
         [~, imgI_gt, ~] = tank_simulate_ball(fmdl, struct('sigma_bg', bkg_sig));
     else
@@ -56,8 +58,17 @@ end
 % 1 & 2 & 6: Standard EIDORS visualizations
 if is_tank
     f3d = fullfile(out_dir, sprintf('%s_3d_ball.png', prefix));
-    fig1 = visualize_3d_ball(fmdl, imgI_gt, imgr, 'BkgSigma', bkg_sig, 'Visible', 'off', 'SavePath', f3d);
+    fig1 = visualize_3d_ball(fmdl, imgI_gt, imgr, 'BkgSigma', bkg_sig, ...
+        'ShowReference', show_ref, 'Visible', 'off', 'SavePath', f3d);
     close(fig1);
+    if ~isempty(d_eps)
+        f3d_eps = fullfile(out_dir, sprintf('%s_3d_ball_permittivity.png', prefix));
+        fig1_eps = visualize_3d_ball(fmdl, imgI_gt, imgr, 'BkgSigma', bkg_sig, ...
+            'ShowReference', show_ref, 'FieldData', d_eps, ...
+            'QuantityLabel', 'Permittivity (\Delta\epsilon_r)', ...
+            'IsoColor', [0.15, 0.72, 0.62], 'Visible', 'off', 'SavePath', f3d_eps);
+        close(fig1_eps);
+    end
 else
     f3d = fullfile(out_dir, sprintf('%s_3d_bones.png', prefix));
     fig1 = visualize_3d_bones(fmdl, imgI_gt, imgr, 'Visible', 'off', 'SavePath', f3d);
@@ -111,7 +122,7 @@ if has_eps
     if is_tank
         rho_el = sqrt(centroids(:,1).^2 + centroids(:,2).^2) / R_tank;
         d_surf = max(0, (1 - rho_el) * R_tank);
-        int_el = (d_surf >= 0.55) & (zc_el >= 1.0) & (zc_el <= H_tank - 1.0) & isfinite(abs_eps);
+        int_el = (d_surf >= 0.55) & (zc_el >= 0.8) & (zc_el <= H_tank - 0.8) & isfinite(abs_eps);
     else
         ac_el = 5.0 + (zc_el ./ 20.0) * (3.0 - 5.0);
         bc_el = 4.25 + (zc_el ./ 20.0) * (2.25 - 4.25);
@@ -224,7 +235,11 @@ close(fig4);
 
 % 5. 5-level Axial XY Slices
 if is_tank
-    z_levels = [5.00, 4.00, 3.50, 3.00, 2.00]; % 4 electrode rings + tank center
+    if isfield(fmdl, 'tank_meta') && isfield(fmdl.tank_meta, 'z_rings') && numel(fmdl.tank_meta.z_rings) >= 2
+        z_levels = linspace(max(fmdl.tank_meta.z_rings), min(fmdl.tank_meta.z_rings), 5);
+    else
+        z_levels = [7.20, 5.60, 4.00, 2.40, 0.80];
+    end
     xy_lim_x = [-R_tank, R_tank];
     xy_lim_y = [-R_tank, R_tank];
 else
@@ -266,4 +281,86 @@ end
 sgtitle(['\bf 5-Level Axial \sigma & ' eps_cbar_lbl ' Slices — ' tag_ttl_tex], 'FontSize', 13);
 exportgraphics(fig5, fullfile(out_dir, sprintf('%s_abs_sigma_eps_5levels_xy.png', prefix)), 'Resolution', 250);
 close(fig5);
+
+% 7. Per-Frequency Conductivity Visualizations (whenever MultiFreqHFAvg == false)
+has_per_freq = isfield(imgr, 'per_freq') && ~isempty(imgr.per_freq) && ...
+    (~isfield(imgr, 'multi_freq_hf_avg') || ~imgr.multi_freq_hf_avg);
+if has_per_freq
+    n_pf = numel(imgr.per_freq);
+    z_ax3 = [z_levels(1), z_mid, z_levels(end)];
+    for fk = 1:n_pf
+        pf = imgr.per_freq(fk);
+        f_hz = double(pf.freq_hz);
+        f_tag = sprintf('f%d_%dHz', fk, round(f_hz));
+        f_lbl = sprintf('%.1f Hz', f_hz);
+
+        imgr_k = mk_image(fmdl, 0);
+        imgr_k.elem_data = double(pf.elem_data(:));
+        if isfield(pf, 'abs_elem_data') && ~isempty(pf.abs_elem_data)
+            abs_sig_k = double(pf.abs_elem_data(:));
+        else
+            abs_sig_k = bkg_sig + imgr_k.elem_data;
+        end
+        imgr_k.abs_elem_data = abs_sig_k;
+
+        % 7a. Per-frequency 3D conductivity visualization
+        if is_tank
+            f3d_k = fullfile(out_dir, sprintf('%s_3d_sigma_%s.png', prefix, f_tag));
+            fig_3dk = visualize_3d_ball(fmdl, imgI_gt, imgr_k, 'BkgSigma', bkg_sig, ...
+                'ShowReference', show_ref, ...
+                'QuantityLabel', sprintf('Conductivity \\Delta\\sigma (%s)', f_lbl), ...
+                'Visible', 'off', 'SavePath', f3d_k);
+            close(fig_3dk);
+        else
+            f3d_k = fullfile(out_dir, sprintf('%s_3d_bones_%s.png', prefix, f_tag));
+            fig_3dk = visualize_3d_bones(fmdl, imgI_gt, imgr_k, 'Visible', 'off', 'SavePath', f3d_k);
+            close(fig_3dk);
+        end
+
+        % 7b. Per-frequency Coronal XZ + Axial XY conductivity slices
+        F_sig_k = scatteredInterpolant(centroids(:,1), centroids(:,2), centroids(:,3), abs_sig_k, 'linear', 'nearest');
+        fig_sk = figure('Position', [50, 50, 1500, 840], 'Color', 'w', 'Visible', 'off');
+        for s = 1:3
+            yv = y_slices(s);
+            if is_tank
+                in_dom = (Xg_xz.^2 + yv^2) <= (R_tank^2);
+            else
+                in_dom = (Xg_xz ./ a_xz).^2 + (yv ./ b_xz).^2 <= 1.0;
+            end
+            Vs_k = F_sig_k(Xg_xz, yv * ones(size(Xg_xz)), Zg_xz);
+            Vs_k(~in_dom) = NaN;
+            subplot(2, 3, s);
+            imagesc(gx, gz, Vs_k); set(gca, 'YDir', 'normal');
+            colormap(gca, 'turbo'); caxis([max(0.0, bkg_sig*0.2), bkg_sig*1.4]);
+            cb_k = colorbar; cb_k.Label.String = '\sigma (S/m)';
+            axis equal tight; xlim(x_lim_xz); ylim(z_lim_xz);
+            title(sprintf('\\sigma (%s) | Coronal Y = %+.1f cm', f_lbl, yv), 'FontWeight', 'bold');
+            xlabel('X (cm)'); ylabel('Z (cm)');
+        end
+        for s = 1:3
+            zv = z_ax3(s);
+            if is_tank
+                in_z = (X_xy.^2 + Y_xy.^2) <= (R_tank^2);
+            else
+                az = 5.0 - (zv / 20.0) * 2.0;
+                bz = 4.25 - (zv / 20.0) * 2.0;
+                in_z = (X_xy ./ az).^2 + (Y_xy ./ bz).^2 <= 1.0;
+            end
+            Vsz_k = F_sig_k(X_xy, Y_xy, zv * ones(size(X_xy)));
+            Vsz_k(~in_z) = NaN;
+            subplot(2, 3, s + 3);
+            imagesc(gxx, gyy, Vsz_k); set(gca, 'YDir', 'normal');
+            colormap(gca, 'turbo'); caxis([max(0.0, bkg_sig*0.2), bkg_sig*1.4]);
+            cb_z = colorbar; cb_z.Label.String = '\sigma (S/m)';
+            axis equal tight; xlim(xy_lim_x); ylim(xy_lim_y);
+            title(sprintf('\\sigma (%s) | Axial Z = %.2f cm', f_lbl, zv), 'FontWeight', 'bold');
+            xlabel('X (cm)'); ylabel('Y (cm)');
+        end
+        sgtitle(sprintf('\\bf Conductivity \\sigma (S/m) @ %s — %s', f_lbl, tag_ttl_tex), 'FontSize', 13);
+        f_sl_k = fullfile(out_dir, sprintf('%s_sigma_slices_%s.png', prefix, f_tag));
+        exportgraphics(fig_sk, f_sl_k, 'Resolution', 250);
+        close(fig_sk);
+        fprintf('Saved per-frequency conductivity figures (%s): %s, %s\n', f_lbl, f3d_k, f_sl_k);
+    end
+end
 end

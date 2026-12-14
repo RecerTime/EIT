@@ -12,9 +12,9 @@ from MeasurementTimer import MeasurementTimer
 from ModbusManager import ModbusManager
 
 class Control(QObject):
-    measurement_boards = 4
+    measurement_boards = 2
     elec_per_board = 16
-    use_stepper = False
+    use_stepper = True
 
     UIupdate = pyqtSignal(int, int, int, int, int, int, int, int, int, int, float)
     # count, motor1_pos, motor2_pos, inj_up, inj_down, meas_up, meas_down, percent, row, column, rms
@@ -41,8 +41,8 @@ class Control(QObject):
         self.ad = Qad()
         self.ad.sig_msg.connect(self.sig_log)
 
-        self.position_up   = [999, 999, 666, 333]
-        self.position_down = [0,   666, 333, 0]
+        self.position_up   = [666, 666, 666, 333, 0]
+        self.position_down = [0, 666, 333, 333, 0]
 
         if not self.csv_measuremet(csv_filepath):
             self.default_measuremet()
@@ -94,11 +94,20 @@ class Control(QObject):
 
     def set_measurement_boards(self, boards: int):
         self.measurement_boards = max(1, int(boards))
+        if not self.using_csv:
+            self.default_measuremet()
         self.sig_log.emit(f"measurement_boards set to {self.measurement_boards}")
 
     def set_elec_per_board(self, elec_per_board: int):
         self.elec_per_board = max(1, int(elec_per_board))
+        if not self.using_csv:
+            self.default_measuremet()
         self.sig_log.emit(f"elec_per_board set to {self.elec_per_board}")
+
+    def _elec_to_board_pin(self, elec: int) -> tuple[int, int]:
+        if self.use_stepper:
+            return (elec - 1) // self.elec_per_board, (elec - 1) % self.elec_per_board
+        return (elec - 1) % self.measurement_boards, (elec - 1) // self.measurement_boards
 
     def default_measuremet(self):
         n_boards = max(1, int(self.measurement_boards))
@@ -106,17 +115,22 @@ class Control(QObject):
         total_elec = n_boards * n_epb
 
         if total_elec >= 32:
+            # Optimal 45 deg (+2 step) cross-layer injection and 337.5 deg (-1 step) cross-layer measurement
+            # Upper ring: 1..16 (Board 1 / addr 0), Lower ring: 17..32 (Board 2 / addr 1)
             injseq_up = list(range(1, 17))
-            injseq_down = list(range(17, 33))
+            injseq_down = list(range(19, 33)) + list(range(17, 19))
             measureseq_up = list(range(1, 17))
-            measureseq_down = list(range(25, 33)) + list(range(17, 25))
+            measureseq_down = [32] + list(range(17, 32))
         else:
             half = max(1, total_elec // 2)
-            injseq_up = list(range(1, half + 1))
-            injseq_down = list(range(half + 1, 2 * half + 1))
-            measureseq_up = list(range(1, half + 1))
-            shift = max(1, half // 2)
-            measureseq_down = injseq_down[shift:] + injseq_down[:shift]
+            upper = list(range(1, half + 1))
+            lower = list(range(half + 1, 2 * half + 1))
+            inj_shift = 2 % half
+            meas_shift = (-1) % half
+            injseq_up = upper
+            injseq_down = lower[inj_shift:] + lower[:inj_shift]
+            measureseq_up = upper
+            measureseq_down = lower[meas_shift:] + lower[:meas_shift]
 
         self.measuremet_dicts = {}
         self.measure_total = 0
@@ -124,6 +138,8 @@ class Control(QObject):
             stim_key = (up, down)
             self.measuremet_dicts[stim_key] = []
             for meas_up, meas_down in zip(measureseq_up, measureseq_down):
+                if meas_up in (up, down) or meas_down in (up, down):
+                    continue
                 self.measuremet_dicts[stim_key].append((meas_up, meas_down))
                 self.measure_total += 1
 
@@ -179,11 +195,21 @@ class Control(QObject):
                     self.logger.writeMeasurementRow(header_row)
 
             for pos_idx, (pos_up, pos_down) in enumerate(positions, start=1):
+                self.sig_log.emit(f"Starting measurements for position {pos_idx}/{len(positions)}: (up={pos_up}, down={pos_down})")
                 with timer.csv_header():
                     if pos_idx > 1:
                         self.logger.writeBlockGap(5)
                     if self.use_stepper:
                         self.logger.writePositionHeader(pos_idx, pos_up, pos_down)
+
+                pending_stepper_s = 0.0
+                if self.use_stepper:
+                    t_step0 = time.perf_counter()
+                    #Lower motor speed = faster movement??
+                    self.modbus.motorSetPos(101, pos_up, 25, pos_down, 25)
+                    while self.modbus.motorGetStatus(101) != 0xFFFF:
+                        time.sleep(0.1)
+                    pending_stepper_s = time.perf_counter() - t_step0
 
                 total_stims = len(self.measuremet_dicts)
                 for stim_idx, ((inj_src, inj_snk), meas_list) in enumerate(self.measuremet_dicts.items(), start=1):
@@ -193,12 +219,9 @@ class Control(QObject):
                         cnt += 1
                         percent = int(cnt / self.measure_total * 100) if self.measure_total else 0
                         timer.begin_row(cnt, pos_idx, stim_idx, pair_idx, inj_src, inj_snk, meas_pos, meas_neg)
-
-                        if self.use_stepper:
-                            with timer.stage("stepper"):
-                                self.modbus.motorSetPos(101, pos_up, 50, pos_down, 50)
-                                while self.modbus.motorGetStatus(101) != 0xFFFF:
-                                    time.sleep(0.1)
+                        if pending_stepper_s > 0.0 and timer._cur_row is not None:
+                            timer._cur_row["stepper_s"] += pending_stepper_s
+                            pending_stepper_s = 0.0
 
                         with timer.stage("modbus_reset"):
                             for addr in range(self.measurement_boards):
@@ -206,12 +229,16 @@ class Control(QObject):
 
 # TODO: Try set inject crosspoint only at injection change
                         with timer.stage("modbus_connect"):
-                            self.modbus.CrossPointConnect((inj_src - 1) % self.measurement_boards, (inj_src - 1) // self.measurement_boards, 1 - 1)
-                            self.modbus.CrossPointConnect((meas_pos - 1) % self.measurement_boards, (meas_pos - 1) // self.measurement_boards, 7 - 1)
-                            self.modbus.CrossPointConnect((inj_snk - 1) % self.measurement_boards, (inj_snk - 1) // self.measurement_boards, 3 - 1)
-                            self.modbus.CrossPointConnect((meas_neg - 1) % self.measurement_boards, (meas_neg - 1) // self.measurement_boards, 5 - 1)
+                            src_board, src_pin = self._elec_to_board_pin(inj_src)
+                            pos_board, pos_pin = self._elec_to_board_pin(meas_pos)
+                            snk_board, snk_pin = self._elec_to_board_pin(inj_snk)
+                            neg_board, neg_pin = self._elec_to_board_pin(meas_neg)
+                            self.modbus.CrossPointConnect(src_board, src_pin, 1 - 1)
+                            self.modbus.CrossPointConnect(pos_board, pos_pin, 7 - 1)
+                            self.modbus.CrossPointConnect(snk_board, snk_pin, 3 - 1)
+                            self.modbus.CrossPointConnect(neg_board, neg_pin, 5 - 1)
 
-                        if meas_pos == inj_src or meas_neg == inj_snk:
+                        if meas_pos in (inj_src, inj_snk) or meas_neg in (inj_src, inj_snk):
                             result: list = []
                         else:
                             result = self.ad.adgetResult()
@@ -243,6 +270,12 @@ class Control(QObject):
                     stim_msg = timer.format_stim_progress(stim_idx, total_stims, cnt)
                     if stim_msg:
                         self.sig_log.emit(stim_msg)
+
+            if self.use_stepper:
+                self.sig_log.emit("Returning rings to home position (up=0, down=0)")
+                self.modbus.motorSetPos(101, 999, 25, 0, 25)
+                while self.modbus.motorGetStatus(101) != 0xFFFF:
+                    time.sleep(0.1)
         except Exception as e:
             self.sig_log.emit(f"Measurement error: {e}\n{traceback.format_exc()}")
         finally:

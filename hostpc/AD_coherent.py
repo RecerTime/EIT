@@ -28,7 +28,7 @@ DEFAULT_N_SAMPLES = 16384
 # Exact DFT bin indices at 250 kS/s / 16384 pts (df = 15.258789 Hz),
 # chosen >= 20 Hz away from all 50 Hz mains harmonics and <= 10 kHz:
 #   31 -> 473.02 Hz, 67 -> 1022.34 Hz, 326 -> 4974.37 Hz, 654 -> 9979.25 Hz
-DEFAULT_COHERENT_BINS = (31, 67, 326, 654)
+DEFAULT_COHERENT_BINS = (2, 4, 7, 31)
 
 
 def snap_to_coherent_freq(freq_hz, sample_rate=DEFAULT_SAMPLE_RATE_HZ, n_samples=DEFAULT_N_SAMPLES, max_freq_hz=MAX_FREQ_HZ):

@@ -67,7 +67,7 @@ rel_res = norm(vi_v - vh_v) / max(1e-30, norm(vh_v));
 % Masks: boundary shell (< 5 mm) vs interior ROI (dist > 6 mm, inside electrode span 3 < z < 17 cm)
 bdry_mask = (d_bdry <= 0.5);
 if is_tank
-    int_mask = (d_bdry >= 0.6) & (z >= 1.0) & (z <= fmdl.tank_meta.height - 1.0);
+    int_mask = (d_bdry >= 0.6) & (z >= 0.8) & (z <= fmdl.tank_meta.height - 0.8);
 else
     int_mask = (d_bdry >= 0.6) & (z >= 3.0) & (z <= 17.0);
 end

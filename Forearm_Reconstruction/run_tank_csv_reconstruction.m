@@ -1,6 +1,6 @@
 % RUN_TANK_CSV_RECONSTRUCTION
 % Master simulation & reconstruction script for the cylindrical water tank
-% (R = 5.5 cm, H = 7.0 cm, 4x16 virtual electrodes) with a plastic ball sample.
+% (R = 5.5 cm, H = 8.0 cm waterline, 6x16 = 96 virtual electrodes) with a plastic ball sample.
 %
 % Unified pipeline for both real hardware measurement CSVs (recorded by
 % hostpc/control.py with use_stepper = True) and simulated measurement CSVs
@@ -18,7 +18,7 @@ if isempty(curr_dir); curr_dir = pwd; end
 addpath(fullfile(curr_dir, 'functions'));
 
 if ~exist('eidors_obj', 'file')
-    eidors_path = fullfile(curr_dir, '..', 'eidors-v3.12-ng', 'eidors-v3.12-ng', 'eidors', 'eidors_startup.m');
+    eidors_path = "C:/Users/PingW/OneDrive/Documents/eidors-v3.12-ng/eidors/startup.m";
     run(eidors_path);
 end
 eidors_cache('off', 'calc_jacobian');
@@ -29,45 +29,68 @@ eidors_cache('off', 'calc_jacobian');
 cfg_csv = fullfile(curr_dir, 'configs',  'config_watertank_4x16.csv');
 pat_csv = fullfile(curr_dir, 'patterns', 'pattern_watertank_4by2_default.csv');
 
-vh_csv = fullfile(curr_dir, 'measurements', 'sim_tank_ball', 'data_h.csv');
-vi_csv = fullfile(curr_dir, 'measurements', 'sim_tank_ball', 'data_i.csv');
+%vh_csv = fullfile(curr_dir, '..', 'Measurement Data', 'balltest', '20261210_135624', 'data.csv');
+%vi_csv = fullfile(curr_dir, '..', 'Measurement Data', 'balltest', '20261210_131703', 'data.csv');
 
-freqs_sim = [473.02, 1022.34, 4974.37, 9979.25];
+vh_csv = fullfile(curr_dir, '..', 'Measurement Data', 'screwdriver', 'screwhomo', 'data.csv');
+vi_csv = fullfile(curr_dir, '..', 'Measurement Data', 'screwdriver', 'screwnohomo', 'data.csv');
+%vi_csv = fullfile(curr_dir, '..', 'Measurement Data', 'balltest', 'offset', '20261211_155226', 'data.csv');
+
+%vh_csv = '' %fullfile(curr_dir, 'measurements', 'sim_refined_tank', 'data_h.csv');
+%vi_csv = fullfile(curr_dir, 'measurements', 'sim_refined_tank', 'data_i.csv');
+
+freqs_sim = [30.518, 61.035, 106.812, 473.022];
 
 % Water tank & plastic ball parameters (3D_EIT_FINAL.pdf Sec 4.1.1 & 6.1)
 sigma_water = 0.450;  % S/m (Uppsala tap water; use 0.001 S/m for 1 mS/m optimum)
 sigma_ball  = 1e-12;  % S/m (insulating plastic sphere)
+eps_r_water = 80.0;   % Relative permittivity of water
+eps_r_ball  = 2.7;    % Relative permittivity of PLA plastic sphere
 ball_opts   = struct( ...
     'sigma_bg',   sigma_water, ...
     'sigma_ball', sigma_ball, ...
+    'eps_r_bg',   eps_r_water, ...
+    'eps_r_ball', eps_r_ball, ...
     'x0',         0.0, ...    % cm (use 1.0 cm for experimental radial offset in Sec 6.1)
     'y0',         0.0, ...    % cm
-    'z0',         3.5, ...    % cm (vertical center of 7.0 cm tank)
-    'r_ball',     2.163);     % cm (sphere radius)
+    'z0',         4.0, ...    % cm (vertical center of 8.0 cm water column)
+    'r_ball',     2);     % cm (sphere radius)
 
 %% Optional: Generate Demo Simulation CSVs if not already present
 need_vi = ~isempty(vi_csv) && ~exist(vi_csv, 'file');
 need_vh = ~isempty(vh_csv) && ~exist(vh_csv, 'file');
 
 if need_vi || need_vh
-    fprintf('Generating 4-frequency simulated water-tank measurement CSV(s) in hardware format...\n');
+    fprintf('Generating 4-frequency complex simulated water-tank measurement CSV(s) in hardware format...\n');
     fmdl_sim = build_placement_mesh(cfg_csv, struct('geometry', 'tank', 'maxh', 0.45, 'force_rebuild', false));
     T_cfg = readtable(cfg_csv);
     fmdl_sim.stimulation = load_eidors_pattern_from_csv(pat_csv, height(T_cfg));
-    [imgH, imgI, ~] = tank_simulate_ball(fmdl_sim, ball_opts);
+    n_meas = height(readtable(pat_csv));
+    vh_mat = complex(zeros(n_meas, numel(freqs_sim)));
+    vi_mat = complex(zeros(n_meas, numel(freqs_sim)));
+
+    for k = 1:numel(freqs_sim)
+        b_opts_k = ball_opts;
+        b_opts_k.freq_hz = freqs_sim(k);
+        [imgH_k, imgI_k, ~] = tank_simulate_ball(fmdl_sim, b_opts_k);
+        if need_vh
+            vh_k = fwd_solve(imgH_k);
+            vh_mat(:, k) = vh_k.meas;
+        end
+        if need_vi
+            vi_k = fwd_solve(imgI_k);
+            vi_mat(:, k) = vi_k.meas;
+        end
+    end
 
     if need_vh
         vh_dir = fileparts(vh_csv);
         if ~isempty(vh_dir) && ~exist(vh_dir, 'dir'); mkdir(vh_dir); end
-        vh_k = fwd_solve(imgH);
-        vh_mat = repmat(complex(vh_k.meas), 1, numel(freqs_sim));
         write_measurement_csv(vh_csv, pat_csv, vh_mat, freqs_sim);
     end
     if need_vi
         vi_dir = fileparts(vi_csv);
         if ~isempty(vi_dir) && ~exist(vi_dir, 'dir'); mkdir(vi_dir); end
-        vi_k = fwd_solve(imgI);
-        vi_mat = repmat(complex(vi_k.meas), 1, numel(freqs_sim));
         write_measurement_csv(vi_csv, pat_csv, vi_mat, freqs_sim);
     end
 end
@@ -80,11 +103,13 @@ t_recon_start = tic;
 [imgr, fmdl, vh_data, vi_data, stats] = reconstruct_from_measurement_csv( ...
     vh_csv, vi_csv, ...
     'ConfigCSV', cfg_csv, ...
+    'ControlCSV', pat_csv, ...
     'BackgroundSigma', sigma_water, ...
+    'BackgroundEpsR', eps_r_water, ...
     'Hyperparameter', 0.17, ...
     'Prior', 'noser', ...
-    'MultiFreqHFAvg', false, ...
-    'AutoPruneElectrodes', false, ...
+    'MultiFreqHFAvg', true, ...
+    'AutoPruneElectrodes', false, ... 
     'GainCalibration', 'global', ...
     'ReconMethod', 'robust_tv_gn', ...
     'ShellThicknessCm', 0.35, ...
@@ -92,7 +117,7 @@ t_recon_start = tic;
     'TVWeight', 0.12, ...
     'PositivityWeight', 12.0, ...
     'AbsoluteIterations', 3, ...
-    'ReconstructPermittivity', false);
+    'ReconstructPermittivity', true);
 elapsed_recon = toc(t_recon_start);
 
 %% Console Diagnostics
@@ -120,19 +145,39 @@ fprintf('Channels:     %d / %d used | bad_electrodes: %s\n', n_used, n_tot, bad_
 if isfield(stats, 'nl_corr') && isfield(stats, 'nl_rel_res')
     fprintf('Nonlinear GN: nl_corr=%.4f | nl_rel_res=%.4f\n', stats.nl_corr, stats.nl_rel_res);
 end
-if isfield(stats, 'rec_im_before') && isfield(stats, 'rec_im_after')
+if isfield(stats, 'phase_skew_deg_before') && isfield(stats, 'phase_skew_deg_after')
+    fprintf('Permittivity: freq=%.1f Hz | ref_phase_skew: %.3f deg -> %.3f deg | d_eps_r=[%.2f, %.2f]\n', ...
+        stats.eps_freq_hz, stats.phase_skew_deg_before, stats.phase_skew_deg_after, ...
+        min(imgr.delta_eps_r), max(imgr.delta_eps_r));
+elseif isfield(stats, 'rec_im_before') && isfield(stats, 'rec_im_after')
     if isfield(stats, 'eps_freq_hz')
-        fprintf('Permittivity: freq=%.1f Hz | reciprocity_im: %.4f -> %.4f\n', ...
-            stats.eps_freq_hz, stats.rec_im_before, stats.rec_im_after);
+        fprintf('Permittivity: freq=%.1f Hz | phase_deskew: %.4f -> %.4f | d_eps_r=[%.2f, %.2f]\n', ...
+            stats.eps_freq_hz, stats.rec_im_before, stats.rec_im_after, ...
+            min(imgr.delta_eps_r), max(imgr.delta_eps_r));
     else
-        fprintf('Permittivity: reciprocity_im: %.4f -> %.4f\n', ...
+        fprintf('Permittivity: phase_deskew: %.4f -> %.4f\n', ...
             stats.rec_im_before, stats.rec_im_after);
     end
 end
 
+if isfield(imgr, 'per_freq') && ~isempty(imgr.per_freq)
+    fprintf('Per-Frequency Conductivity (%d freqs):\n', numel(imgr.per_freq));
+    for fk = 1:numel(imgr.per_freq)
+        pf = imgr.per_freq(fk);
+        fprintf('  [f%d = %7.1f Hz] d_sigma=[%+.4f, %+.4f] S/m | sigma=[%.4f, %.4f] S/m\n', ...
+            fk, pf.freq_hz, min(pf.elem_data), max(pf.elem_data), ...
+            min(pf.abs_elem_data), max(pf.abs_elem_data));
+    end
+end
+
 %% Render Session Figures & Evaluate Tank Metrics
-out_fig_dir = fullfile(curr_dir, 'measurements', 'sim_tank_ball', 'figures');
-[~, imgI_gt, ~] = tank_simulate_ball(fmdl, ball_opts);
+show_reference_object = false; % Set true to overlay the simulated reference ball in 3D plots
+out_fig_dir = fullfile(curr_dir, 'measurements', 'screwdriving_multifreqtest', 'figures');
+if show_reference_object
+    [~, imgI_gt, ~] = tank_simulate_ball(fmdl, ball_opts);
+else
+    imgI_gt = [];
+end
 if isfield(stats, 'gain_calibrated'); gain_cal = stats.gain_calibrated; else; gain_cal = 1.0; end
 
 metrics = analyze_phantom_recon(fmdl, imgr, vh_data.meas, vi_data.meas, 'Gain', gain_cal);
@@ -156,7 +201,9 @@ end
 render_measurement_recon_figures(fmdl, imgI_gt, imgr, vh_data.meas, vi_data.meas / gain_cal, ...
     out_fig_dir, 'recon_', ...
     'BkgSigma', sigma_water, ...
-    'TagTitle', 'Water Tank 4x16 Ball Reconstruction (4-by-2 Default Pattern)');
+    'BkgEpsR', eps_r_water, ...
+    'ShowReference', show_reference_object, ...
+    'TagTitle', 'Water Tank 3D Reconstruction (Conductivity & Permittivity)');
 
 %%%
 eidors_cache('clear_all');

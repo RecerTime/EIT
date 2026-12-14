@@ -247,6 +247,7 @@ switch val_type
 end
 
 % Build EIDORS stimulation struct from valid control rows
+n_elecs = max([n_elecs; double(src_all(:)); double(snk_all(:)); double(mpos_all(:)); double(mneg_all(:))]);
 stim = build_eidors_stim(stim_id_all(valid_idx), src_all(valid_idx), ...
                          snk_all(valid_idx), mpos_all(valid_idx), mneg_all(valid_idx), n_elecs);
 

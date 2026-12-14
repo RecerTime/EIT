@@ -4,7 +4,7 @@ function fmdl = build_placement_mesh(cfg_csv_path, varargin)
 %
 % Supports both:
 %   - 'forearm' : Truncated elliptical cone (a=5->3 cm, b=4.25->2.25 cm, z=0..20 cm)
-%   - 'tank'    : Cylindrical water tank (R=5.5 cm, H=7.0 cm, from 3D_EIT_FINAL.pdf)
+%   - 'tank'    : Cylindrical water tank (R=5.5 cm, H=8.0 cm waterline)
 %
 % Auto-detects 'tank' if cfg_csv_path contains 'watertank' or 'tank', or if
 % opts.geometry = 'tank' is passed.
@@ -17,9 +17,9 @@ is_tank_default = contains(lower(base_name), 'tank');
 opts.force_rebuild  = false;
 opts.geometry       = ternary(is_tank_default, 'tank', 'forearm');
 opts.tank_radius    = 5.50;   % cm (3D_EIT_FINAL.pdf)
-opts.tank_height    = 7.00;   % cm (3D_EIT_FINAL.pdf)
+opts.tank_height    = 8.00;   % cm (80 mm bottom-to-waterline)
 opts.maxh           = ternary(is_tank_default, 0.45, 0.85);
-opts.elec_radius    = ternary(is_tank_default, 0.165, 0.40); % 1.65 mm for tank
+opts.elec_radius    = 0.4; % cm
 opts.z_contact      = 0.01;
 opts.mesh_cache_dir = fullfile(root_dir, 'mesh_cache');
 
