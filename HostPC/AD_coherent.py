@@ -96,7 +96,7 @@ class Qad(QObject):
         mux_settle_s=0.003,
         tone_settle_s=0.006,
         min_settle_cycles=3.0,
-        n_averages=2,
+        n_averages=1,
         limits_enabled=True,
         ref_max_v=0.16,
         rms_min_mv=0.0,

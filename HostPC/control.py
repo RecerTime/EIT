@@ -185,6 +185,7 @@ class Control(QObject):
 
         try:
             cnt = 0
+            prev_board_state: Optional[dict[int, set[tuple[int, int]]]] = None
             excluded_electrodes: set[int] = set()
             healthy_drive: set[int] = set()
             healthy_meas: set[int] = set()
@@ -244,25 +245,42 @@ class Control(QObject):
                                 while self.modbus.motorGetStatus(101) != 0xFFFF:
                                     time.sleep(0.1)
 
-                        used_addrs = []
-                        if (inj_src - 1) % self.measurement_boards not in used_addrs: used_addrs.append((inj_src - 1) % self.measurement_boards)
-                        if (inj_snk - 1) % self.measurement_boards not in used_addrs: used_addrs.append((inj_snk - 1) % self.measurement_boards)
-                        if (meas_pos - 1) % self.measurement_boards not in used_addrs: used_addrs.append((meas_pos - 1) % self.measurement_boards)
-                        if (meas_neg - 1) % self.measurement_boards not in used_addrs: used_addrs.append((meas_neg - 1) % self.measurement_boards)
-                        
+                        connections = [
+                            ((inj_src - 1) % self.measurement_boards, (inj_src - 1) // self.measurement_boards, 1 - 1),
+                            ((meas_pos - 1) % self.measurement_boards, (meas_pos - 1) // self.measurement_boards, 7 - 1),
+                            ((inj_snk - 1) % self.measurement_boards, (inj_snk - 1) // self.measurement_boards, 3 - 1),
+                            ((meas_neg - 1) % self.measurement_boards, (meas_neg - 1) // self.measurement_boards, 5 - 1),
+                        ]
+                        desired_board_state: dict[int, list[tuple[int, int]]] = {}
+                        for addr, x_pin, y_bus in connections:
+                            desired_board_state.setdefault(addr, []).append((x_pin, y_bus))
+
+                        if prev_board_state is None:
+                            addrs_to_reset = list(range(self.measurement_boards))
+                            addrs_to_connect = list(desired_board_state.keys())
+                        else:
+                            all_addrs = sorted(set(prev_board_state.keys()) | set(desired_board_state.keys()))
+                            addrs_to_reset = [
+                                addr for addr in all_addrs
+                                if prev_board_state.get(addr, set()) != set(desired_board_state.get(addr, ()))
+                            ]
+                            addrs_to_connect = [
+                                addr for addr in desired_board_state
+                                if addr in addrs_to_reset
+                            ]
+
                         with timer.stage("modbus_reset"):
-                            for addr in used_addrs:
+                            for addr in addrs_to_reset:
                                 self.modbus.CrossPointReset(addr)
 
                         with timer.stage("modbus_connect"):
-                            if (inj_src - 1) % self.measurement_boards in used_addrs:
-                                self.modbus.CrossPointConnect((inj_src - 1) % self.measurement_boards, (inj_src - 1) // self.measurement_boards, 1 - 1)
-                            if (meas_pos - 1) % self.measurement_boards in used_addrs:
-                                self.modbus.CrossPointConnect((meas_pos - 1) % self.measurement_boards, (meas_pos - 1) // self.measurement_boards, 7 - 1)
-                            if (inj_snk - 1) % self.measurement_boards in used_addrs:
-                                self.modbus.CrossPointConnect((inj_snk - 1) % self.measurement_boards, (inj_snk - 1) // self.measurement_boards, 3 - 1)
-                            if (meas_neg - 1) % self.measurement_boards in used_addrs:
-                                self.modbus.CrossPointConnect((meas_neg - 1) % self.measurement_boards, (meas_neg - 1) // self.measurement_boards, 5 - 1)
+                            for addr in addrs_to_connect:
+                                for x_pin, y_bus in desired_board_state[addr]:
+                                    self.modbus.CrossPointConnect(addr, x_pin, y_bus)
+
+                        prev_board_state = {
+                            addr: set(conns) for addr, conns in desired_board_state.items()
+                        }
 
                         if meas_pos == inj_src or meas_neg == inj_snk:
                             result: list = nan_row
