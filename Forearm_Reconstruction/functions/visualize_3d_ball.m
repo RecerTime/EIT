@@ -10,7 +10,7 @@ addRequired(p, 'fmdl', @isstruct);
 addRequired(p, 'imgI', @(x) isempty(x) || isstruct(x));
 addRequired(p, 'imgr', @isstruct);
 addParameter(p, 'BkgSigma', 0.450, @isnumeric);
-addParameter(p, 'IsoFraction', 0.30, @isnumeric);
+addParameter(p, 'IsoFraction', 0.4, @isnumeric); %default=0.3. visual inspection on SIMULATIONS ONLY suggests best value at 0.4-0.5 for 3D ball reconstruction
 addParameter(p, 'ShowReference', true, @(x) islogical(x) || isnumeric(x));
 addParameter(p, 'Visible', 'on', @(x) ischar(x) || isstring(x));
 addParameter(p, 'SavePath', '', @(x) ischar(x) || isstring(x));
@@ -137,27 +137,82 @@ end
 view(ax1, [-36, 24]); camlight(ax1, 'headlight'); lighting(ax1, 'gouraud');
 legend(ax1, 'Location', 'northeast', 'FontSize', 8);
 
-% Subplot 2: Side (X-Z) View
+% Subplot 2: Side X-Z Slice at Y = 0 cm
 ax2 = subplot(2, 2, 2);
 hold(ax2, 'on');
-patch('Faces', bdry, 'Vertices', nodes, 'FaceColor', [0.90, 0.92, 0.96], 'FaceAlpha', 0.12, ...
-    'EdgeColor', [0.6, 0.65, 0.75], 'EdgeAlpha', 0.08, 'Parent', ax2);
-if show_ref
-    p_gt2 = patch(isosurface(X, Y, Z, V_gt_anom, 0.5 * bkg_sigma), ...
-        'FaceColor', [0.95, 0.60, 0.15], 'FaceAlpha', 0.35, 'EdgeColor', 'none', 'Parent', ax2);
-    isonormals(X, Y, Z, V_gt_anom, p_gt2);
+
+nx_sl = 180;
+nz_sl = 160;
+gx_sl = linspace(-R_tank, R_tank, nx_sl);
+gz_sl = linspace(0.05, H_tank - 0.05, nz_sl);
+[X_sl, Z_sl] = meshgrid(gx_sl, gz_sl);
+Y_sl = zeros(size(X_sl));
+in_sl = (X_sl.^2 + Y_sl.^2) <= (R_tank^2);
+
+if is_custom_field
+    slice_elem = raw_elem;
+    cbar_lbl = qty_label;
+    cmap_sl = 'parula';
+    vals_int = sort(slice_elem(int_roi & isfinite(slice_elem)));
+    if numel(vals_int) >= 50
+        q02 = vals_int(max(1, round(0.02 * numel(vals_int))));
+        q98 = vals_int(min(numel(vals_int), round(0.98 * numel(vals_int))));
+        clim_sl = [q02, q98];
+    else
+        clim_sl = [min(slice_elem), max(slice_elem)];
+    end
+else
+    if isfield(imgr, 'abs_elem_data') && ~isempty(imgr.abs_elem_data)
+        slice_elem = double(real(imgr.abs_elem_data(:)));
+    else
+        slice_elem = bkg_sigma + double(real(imgr.elem_data(:)));
+    end
+    cbar_lbl = '\sigma (S/m)';
+    cmap_sl = 'turbo';
+    clim_sl = [max(0.0, bkg_sigma * 0.2), bkg_sigma * 1.4];
 end
-p_iso2 = patch(isosurface(X, Y, Z, V_anom, isoval), ...
-    'FaceColor', iso_color, 'FaceAlpha', 0.70, 'EdgeColor', 'none', 'Parent', ax2);
-isonormals(X, Y, Z, V_anom, p_iso2);
+
+F_slice = scatteredInterpolant(centroids(:,1), centroids(:,2), centroids(:,3), ...
+    slice_elem, 'linear', 'nearest');
+V_sl = F_slice(X_sl, Y_sl, Z_sl);
+V_sl(~in_sl) = NaN;
+
+im_h = imagesc(ax2, gx_sl, gz_sl, V_sl);
+set(im_h, 'AlphaData', double(in_sl & isfinite(V_sl)));
+set(ax2, 'YDir', 'normal');
+colormap(ax2, cmap_sl);
+if numel(clim_sl) == 2 && isfinite(clim_sl(1)) && isfinite(clim_sl(2)) && clim_sl(2) > clim_sl(1)
+    caxis(ax2, clim_sl);
+end
+cb2 = colorbar(ax2);
+cb2.Label.String = cbar_lbl;
+
+% Overlay reconstructed isosurface contour and optional reference contour at Y = 0
+V_anom_sl = F_recon(X_sl, Y_sl, Z_sl);
+V_anom_sl(~in_sl | isnan(V_anom_sl) | V_anom_sl < 0) = 0;
+if max(V_anom_sl(:)) >= isoval
+    contour(ax2, gx_sl, gz_sl, V_anom_sl, [isoval, isoval], ...
+        'LineColor', 'w', 'LineWidth', 1.6, 'HandleVisibility', 'off');
+end
+if show_ref
+    V_gt_sl = bkg_sigma - F_gt(X_sl, Y_sl, Z_sl);
+    V_gt_sl(~in_sl | V_gt_sl < 0) = 0;
+    if max(V_gt_sl(:)) >= 0.5 * bkg_sigma
+        contour(ax2, gx_sl, gz_sl, V_gt_sl, [0.5 * bkg_sigma, 0.5 * bkg_sigma], ...
+            '--', 'LineColor', [0.95, 0.60, 0.15], 'LineWidth', 1.6, 'HandleVisibility', 'off');
+    end
+end
+
+% Tank boundaries and electrode ring z-levels
+plot(ax2, [-R_tank, -R_tank, R_tank, R_tank, -R_tank], [0, H_tank, H_tank, 0, 0], ...
+    'k-', 'LineWidth', 1.2, 'HandleVisibility', 'off');
 for zr = z_rings
-    plot(ax2, [-R_tank, R_tank], [zr, zr], 'k:', 'LineWidth', 1.0);
+    plot(ax2, [-R_tank, R_tank], [zr, zr], 'k:', 'LineWidth', 0.9, 'HandleVisibility', 'off');
 end
 grid(ax2, 'on'); box(ax2, 'on'); axis(ax2, 'equal');
-xlim(ax2, [-R_tank-0.5, R_tank+0.5]); zlim(ax2, [0, H_tank]);
-view(ax2, [0, 0]); xlabel(ax2, 'X (cm)'); zlabel(ax2, 'Z (cm)');
-title(ax2, 'Side View (X - Z Projection)');
-camlight(ax2, 'headlight'); lighting(ax2, 'gouraud');
+xlim(ax2, [-R_tank-0.5, R_tank+0.5]); ylim(ax2, [0, H_tank]);
+xlabel(ax2, 'X (cm)'); ylabel(ax2, 'Z (cm)');
+title(ax2, 'Side Slice at Y = 0 cm (X - Z Plane)');
 
 % Subplot 3: Top-Down (X-Y) Projection & Metrics
 ax3 = subplot(2, 2, 4);

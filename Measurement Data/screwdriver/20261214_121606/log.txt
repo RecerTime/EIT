@@ -1,0 +1,10 @@
+Set log path to "C:/Users/PingW/OneDrive/Documents/EIT/Measurement Data/screwdriver"
+Analog Discovery SDK ver:b'3.23.4'
+Analog Discovery device has been opened
+Analog Discovery device has been reset
+Analog Discovery status (single): fs=250000.00 Hz, samples=16384, buffer=16384, coherent_freqs=[473.02, 1022.34, 4974.37, 9979.25]
+Wavegen configured (stepped funcSine, cold switch): amp=0.6 V, offset=0.0 V, n_averages=2
+Starting measurements for position 1/4: (up=999, down=0)
+[1/896 (0%)] Pos 1/4 (999, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 1/14 (Meas+ 2, Meas- 17) | 915.8ms (mb=191.5, setl=76.3, acq=618.8, dsp=28.7, csv=0.03)
+[2/896 (0%)] Pos 1/4 (999, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 2/14 (Meas+ 3, Meas- 18) | 906.7ms (mb=185.7, setl=76.5, acq=618.0, dsp=26.0, csv=0.03)
+[3/896 (0%)] Pos 1/4 (999, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 3/14 (Meas+ 5, Meas- 20) | 857.0ms (mb=186.5, setl=77.7, acq=579.4, dsp=13.0, csv=0.03)

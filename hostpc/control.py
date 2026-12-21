@@ -194,6 +194,7 @@ class Control(QObject):
                 if header_row:
                     self.logger.writeMeasurementRow(header_row)
 
+            last_motor_pos = None
             for pos_idx, (pos_up, pos_down) in enumerate(positions, start=1):
                 self.sig_log.emit(f"Starting measurements for position {pos_idx}/{len(positions)}: (up={pos_up}, down={pos_down})")
                 with timer.csv_header():
@@ -203,12 +204,17 @@ class Control(QObject):
                         self.logger.writePositionHeader(pos_idx, pos_up, pos_down)
 
                 pending_stepper_s = 0.0
-                if self.use_stepper:
+                if self.use_stepper and (pos_up, pos_down) != last_motor_pos:
                     t_step0 = time.perf_counter()
                     #Lower motor speed = faster movement??
                     self.modbus.motorSetPos(101, pos_up, 25, pos_down, 25)
+                    t_deadline = t_step0 + 60.0
                     while self.modbus.motorGetStatus(101) != 0xFFFF:
+                        if time.perf_counter() > t_deadline:
+                            self.sig_log.emit(f"Warning: Stepper move to ({pos_up}, {pos_down}) timed out after 60s; continuing.")
+                            break
                         time.sleep(0.1)
+                    last_motor_pos = (pos_up, pos_down)
                     pending_stepper_s = time.perf_counter() - t_step0
 
                 total_stims = len(self.measuremet_dicts)
@@ -267,15 +273,28 @@ class Control(QObject):
                             )
                         timer.finish_row()
 
+                    with timer.csv_flush():
+                        self.logger.flush()
+
                     stim_msg = timer.format_stim_progress(stim_idx, total_stims, cnt)
                     if stim_msg:
                         self.sig_log.emit(stim_msg)
 
+            # Ensure all CSV rows are flushed to disk before post-scan motor homing
+            with timer.csv_flush():
+                self.logger.flush()
+
             if self.use_stepper:
-                self.sig_log.emit("Returning rings to home position (up=0, down=0)")
-                self.modbus.motorSetPos(101, 999, 25, 0, 25)
-                while self.modbus.motorGetStatus(101) != 0xFFFF:
-                    time.sleep(0.1)
+                home_pos = (999, 0)
+                if last_motor_pos != home_pos:
+                    self.sig_log.emit(f"Returning rings to park position (up={home_pos[0]}, down={home_pos[1]})")
+                    self.modbus.motorSetPos(101, home_pos[0], 25, home_pos[1], 25)
+                    t_deadline = time.perf_counter() + 60.0
+                    while self.modbus.motorGetStatus(101) != 0xFFFF:
+                        if time.perf_counter() > t_deadline:
+                            self.sig_log.emit("Warning: Post-scan motor return timed out after 60s.")
+                            break
+                        time.sleep(0.1)
         except Exception as e:
             self.sig_log.emit(f"Measurement error: {e}\n{traceback.format_exc()}")
         finally:

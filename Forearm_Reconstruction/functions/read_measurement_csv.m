@@ -145,7 +145,7 @@ if numel(data_records) ~= n_ctrl
 end
 
 n_rows = min(numel(data_records), n_ctrl);
-valid_mask = false(n_rows, 1);
+valid_mask = false(n_ctrl, 1);
 rms_cell   = cell(n_rows, 1);
 freq_cell  = cell(n_rows, 1);
 amp_cell   = cell(n_rows, 1);

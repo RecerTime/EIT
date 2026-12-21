@@ -183,8 +183,13 @@ if ~is_single_meas
     stats.gain_calibrated  = 1.0;
     stats.raw_gain_factor  = gain;
     stats.hf_freqs_hz      = hf_freqs_used;
+    full_mask = mask;
+    if isfield(vi_data, 'valid_mask') && sum(vi_data.valid_mask) == numel(mask)
+        full_mask = false(numel(vi_data.valid_mask), 1);
+        full_mask(vi_data.valid_mask) = mask;
+    end
     stats.bad_electrodes   = bad_elecs;
-    stats.channel_mask     = mask;
+    stats.channel_mask     = full_mask;
     stats.n_channels_total = n_ch_total;
     stats.n_channels_used  = sum(mask);
     return;
@@ -317,8 +322,13 @@ stats.mode             = 'single_measurement_absolute';
 stats.recon_method     = recon_method;
 stats.gain_method      = lower(char(opts.GainCalibration));
 stats.hf_freqs_hz      = hf_freqs_used;
+full_mask = mask;
+if isfield(vi_data, 'valid_mask') && sum(vi_data.valid_mask) == numel(mask)
+    full_mask = false(numel(vi_data.valid_mask), 1);
+    full_mask(vi_data.valid_mask) = mask;
+end
 stats.bad_electrodes   = bad_elecs;
-stats.channel_mask     = mask;
+stats.channel_mask     = full_mask;
 stats.n_channels_total = n_ch_total;
 stats.n_channels_used  = sum(mask);
 stats.loggain_params   = lg_params;

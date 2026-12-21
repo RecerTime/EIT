@@ -32,14 +32,14 @@ pat_csv = fullfile(curr_dir, 'patterns', 'pattern_watertank_4by2_default.csv');
 %vh_csv = fullfile(curr_dir, '..', 'Measurement Data', 'balltest', '20261210_135624', 'data.csv');
 %vi_csv = fullfile(curr_dir, '..', 'Measurement Data', 'balltest', '20261210_131703', 'data.csv');
 
-vh_csv = fullfile(curr_dir, '..', 'Measurement Data', 'screwdriver', 'screwhomo', 'data.csv');
-vi_csv = fullfile(curr_dir, '..', 'Measurement Data', 'screwdriver', 'screwnohomo', 'data.csv');
+vh_csv = fullfile(curr_dir, '..', 'Measurement Data', 'balltest', 'empty', '20261215_144952(ny_homo)', 'data.csv');
+vi_csv = fullfile(curr_dir, '..', 'Measurement Data', 'balltest', '20261215_151250(goat)', 'data.csv');
 %vi_csv = fullfile(curr_dir, '..', 'Measurement Data', 'balltest', 'offset', '20261211_155226', 'data.csv');
 
-%vh_csv = '' %fullfile(curr_dir, 'measurements', 'sim_refined_tank', 'data_h.csv');
+%vh_csv = fullfile(curr_dir, 'measurements', 'sim_refined_tank', 'data_h.csv');
 %vi_csv = fullfile(curr_dir, 'measurements', 'sim_refined_tank', 'data_i.csv');
 
-freqs_sim = [30.518, 61.035, 106.812, 473.022];
+freqs_sim = [473.022, 1022.34, 4974.37, 9979.25];%[30.52, 61.04, 106.81, 473.02]
 
 % Water tank & plastic ball parameters (3D_EIT_FINAL.pdf Sec 4.1.1 & 6.1)
 sigma_water = 0.450;  % S/m (Uppsala tap water; use 0.001 S/m for 1 mS/m optimum)
@@ -51,9 +51,9 @@ ball_opts   = struct( ...
     'sigma_ball', sigma_ball, ...
     'eps_r_bg',   eps_r_water, ...
     'eps_r_ball', eps_r_ball, ...
-    'x0',         0.0, ...    % cm (use 1.0 cm for experimental radial offset in Sec 6.1)
+    'x0',         0.25, ...    % cm (use 1.0 cm for experimental radial offset in Sec 6.1)
     'y0',         0.0, ...    % cm
-    'z0',         4.0, ...    % cm (vertical center of 8.0 cm water column)
+    'z0',         5.0, ...    % cm (vertical center of 8.0 cm water column)
     'r_ball',     2);     % cm (sphere radius)
 
 %% Optional: Generate Demo Simulation CSVs if not already present
@@ -171,8 +171,8 @@ if isfield(imgr, 'per_freq') && ~isempty(imgr.per_freq)
 end
 
 %% Render Session Figures & Evaluate Tank Metrics
-show_reference_object = false; % Set true to overlay the simulated reference ball in 3D plots
-out_fig_dir = fullfile(curr_dir, 'measurements', 'screwdriving_multifreqtest', 'figures');
+show_reference_object = true; % Set true to overlay the simulated reference ball in 3D plots
+out_fig_dir = fullfile(curr_dir, 'measurements', 'simulated_balltest_isofrac_0.5', 'figures');
 if show_reference_object
     [~, imgI_gt, ~] = tank_simulate_ball(fmdl, ball_opts);
 else

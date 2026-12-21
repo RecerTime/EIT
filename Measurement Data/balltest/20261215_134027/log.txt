@@ -1,0 +1,19 @@
+Set log path to "C:/Users/PingW/OneDrive/Documents/EIT/Measurement Data/balltest"
+Analog Discovery SDK ver:b'3.23.4'
+Analog Discovery device has been opened
+Analog Discovery device has been reset
+Analog Discovery status (single): fs=250000.00 Hz, samples=16384, buffer=16384, coherent_freqs=[30.52, 61.04, 106.81, 473.02]
+Wavegen configured (stepped funcSine, cold switch): amp=0.6 V, offset=0.0 V, n_averages=2
+Modbus serial connected on COM3 @ 1000000
+Starting measurements for position 1/5: (up=666, down=0)
+[1/1120 (0%)] Pos 1/5 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 1/14 (Meas+ 2, Meas- 17) | 1049.4ms (mb=188.3, setl=236.0, acq=602.6, dsp=22.0, csv=0.03)
+[2/1120 (0%)] Pos 1/5 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 2/14 (Meas+ 3, Meas- 18) | 1050.7ms (mb=188.1, setl=237.6, acq=600.4, dsp=24.2, csv=0.03)
+[3/1120 (0%)] Pos 1/5 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 3/14 (Meas+ 5, Meas- 20) | 1031.9ms (mb=181.6, setl=228.4, acq=602.2, dsp=19.3, csv=0.03)
+[4/1120 (0%)] Pos 1/5 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 4/14 (Meas+ 6, Meas- 21) | 1022.1ms (mb=182.3, setl=232.0, acq=593.4, dsp=14.0, csv=0.03)
+[5/1120 (0%)] Pos 1/5 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 5/14 (Meas+ 7, Meas- 22) | 1061.8ms (mb=185.5, setl=243.5, acq=609.9, dsp=22.5, csv=0.03)
+[6/1120 (0%)] Pos 1/5 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 6/14 (Meas+ 8, Meas- 23) | 994.2ms (mb=177.0, setl=225.0, acq=578.4, dsp=13.5, csv=0.03)
+[7/1120 (0%)] Pos 1/5 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 7/14 (Meas+ 9, Meas- 24) | 1019.6ms (mb=184.9, setl=241.4, acq=579.2, dsp=13.7, csv=0.04)
+[8/1120 (0%)] Pos 1/5 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 8/14 (Meas+ 10, Meas- 25) | 1006.6ms (mb=184.7, setl=222.7, acq=584.7, dsp=14.2, csv=0.03)
+[9/1120 (0%)] Pos 1/5 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 9/14 (Meas+ 11, Meas- 26) | 1022.0ms (mb=185.5, setl=228.0, acq=593.0, dsp=15.2, csv=0.03)
+[10/1120 (0%)] Pos 1/5 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 10/14 (Meas+ 12, Meas- 27) | 1004.6ms (mb=184.0, setl=221.6, acq=584.6, dsp=14.2, csv=0.03)
+[11/1120 (0%)] Pos 1/5 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 11/14 (Meas+ 13, Meas- 28) | 1006.1ms (mb=183.3, setl=235.8, acq=573.0, dsp=13.7, csv=0.03)

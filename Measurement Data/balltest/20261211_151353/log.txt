@@ -1,0 +1,41 @@
+Set log path to "C:/Users/PingW/OneDrive/Documents/EIT/Measurement Data/balltest"
+Analog Discovery SDK ver:b'3.23.4'
+Analog Discovery device has been opened
+Analog Discovery device has been reset
+Analog Discovery status (single): fs=250000.00 Hz, samples=16384, buffer=16384, coherent_freqs=[1022.34, 9979.25]
+Wavegen configured (stepped funcSine, cold switch): amp=0.6 V, offset=0.0 V, n_averages=1
+Starting measurements for position 1/1: (up=999, down=0)
+[1/1 (100%)] Pos 1/1 (999, 0) | Stim 1/1 (Inj+ 1, Inj- 2) | Pair 1/1 (Meas+ 3, Meas- 4) | 390.9ms (mb=191.4, setl=47.6, acq=146.4, dsp=5.0, csv=0.03)
+[Timing] Stim 1/1 done in 0.39s | Elapsed: 26.4s | Avg: 26353.1 ms/meas | ETA: 0.00 min
+Returning rings to home position (up=0, down=0)
+
+========================================================================================
+MEASUREMENT TIMING SUMMARY (1/1 rows in 26.42 s = 0.44 min)
+========================================================================================
+Stage                                 Total(s)   Share  Mean(ms)   Med(ms)   P95(ms)   Max(ms)
+----------------------------------------------------------------------------------------
+Stepper motor move & wait               25.962  98.26%  25961.93  25961.93  25961.93  25961.93
+Modbus CrossPointReset (x2 boards)       0.063   0.24%     63.35     63.35     63.35     63.35
+Modbus CrossPointConnect (x4 pins)       0.128   0.48%    128.09    128.09    128.09    128.09
+AD mux_settle sleep                      0.015   0.06%     15.03     15.03     15.03     15.03
+AD AWG configure & cold stop             0.003   0.01%      2.61      2.61      2.61      2.61
+AD tone_settle sleep (all freqs)         0.033   0.12%     32.62     32.62     32.62     32.62
+AD ADC hardware frame capture            0.136   0.51%    135.84    135.84    135.84    135.84
+AD USB buffer read & Python copy         0.008   0.03%      7.96      7.96      7.96      7.96
+AD DSP demodulation (DFT/DLIA)           0.005   0.02%      5.03      5.03      5.03      5.03
+CSV row serialize & write                0.000   0.00%      0.03      0.03      0.03      0.03
+Qt UI & log signal emit                  0.000   0.00%      0.09      0.09      0.09      0.09
+Loop / Python overhead                   0.000   0.00%      0.00      0.00      0.00      0.00
+CSV header + final disk flush            0.000   0.00%         -         -         -         -
+Outer setup / teardown                   0.068   0.26%         -         -         -         -
+----------------------------------------------------------------------------------------
+TOTAL PER MEASUREMENT                   26.421 100.00%    390.96    390.96    390.96    390.96
+----------------------------------------------------------------------------------------
+Per-Frequency AD Breakdown  Settle(ms)  Capture(ms)  USB+Copy(ms)    DSP(ms)    AWG(ms)   Total(ms)
+  f =  1022.34 Hz              13.79        67.97          3.96       2.88       1.44       90.04
+  f =  9979.25 Hz              18.83        67.87          4.00       2.14       0.67       93.52
+----------------------------------------------------------------------------------------
+File I/O details : data.csv serialize=0.000s, write=0.000s, flush=0.000s | log.txt append=0.003s (4 lines on GUI thread)
+Mux optimization : 0/1 rows (0.0%) kept the same (inj_src, inj_snk); skipping redundant drive-mux writes could save ~0.0s.
+Saved timing files: timing_summary.json, timing_per_row.csv
+========================================================================================
