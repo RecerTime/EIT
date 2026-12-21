@@ -26,6 +26,8 @@ class Control(QObject):
     sig_pattern_loaded = pyqtSignal(bool, int)
     sig_electrode_excluded = pyqtSignal(int, str)
     sig_excluded_reset = pyqtSignal()
+    sig_measurement_started = pyqtSignal()
+    sig_measurement_finished = pyqtSignal()
 
     def __init__(self, logger, parent=None, csv_filepath: Optional[str] = None):
         super().__init__(parent)
@@ -175,6 +177,8 @@ class Control(QObject):
         if not self.ad.is_initialized:
             self.sig_log.emit("Error: ad not initialized")
             return
+
+        self.sig_measurement_started.emit()
 
         timer = MeasurementTimer(
             measure_total=self.measure_total,
@@ -348,3 +352,4 @@ class Control(QObject):
             report_text = timer.finalize_and_save()
             if report_text:
                 self.sig_log.emit(report_text)
+            self.sig_measurement_finished.emit()

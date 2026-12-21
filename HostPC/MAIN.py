@@ -1,5 +1,7 @@
 import html
 import sys
+import time
+from typing import Optional
 
 from PyQt6 import QtCore, QtGui
 from PyQt6.QtWidgets import (
@@ -51,6 +53,10 @@ class MyWindow(QMainWindow, Ui_MainWindow):
 
         self._serial_connected = False
         self._excluded_electrodes: list[int] = []
+        self._meas_start_time: Optional[float] = None
+        self._elapsed_timer = QtCore.QTimer(self)
+        self._elapsed_timer.setInterval(200)
+        self._elapsed_timer.timeout.connect(self._update_elapsed_display)
 
         self._setup_limit_controls()
 
@@ -81,6 +87,8 @@ class MyWindow(QMainWindow, Ui_MainWindow):
         self.control.sig_pattern_loaded.connect(self._on_pattern_loaded)
         self.control.sig_electrode_excluded.connect(self._on_electrode_excluded)
         self.control.sig_excluded_reset.connect(self._on_excluded_reset)
+        self.control.sig_measurement_started.connect(self._on_measurement_started)
+        self.control.sig_measurement_finished.connect(self._on_measurement_finished)
 
         self.Initanalog.clicked.connect(self._on_init_ad_clicked)
         self.Deinitanalog.clicked.connect(self.control.ad_deinit)
@@ -116,12 +124,12 @@ class MyWindow(QMainWindow, Ui_MainWindow):
 
     def _setup_limit_controls(self):
         """Build Sample Rate and pre-measurement bad-electrode limit controls cleanly without overlaps."""
-        self.setMinimumSize(QtCore.QSize(850, 835))
-        self.setMaximumSize(QtCore.QSize(850, 835))
-        self.resize(850, 835)
+        self.setMinimumSize(QtCore.QSize(850, 860))
+        self.setMaximumSize(QtCore.QSize(850, 860))
+        self.resize(850, 860)
 
         # Expand logbox and adjust Hardware Configuration box to include Sample Rate (Hz)
-        self.logbox.setGeometry(QtCore.QRect(52, 395, 307, 383))
+        self.logbox.setGeometry(QtCore.QRect(52, 395, 307, 411))
         self.groupBox_hw_config.setGeometry(QtCore.QRect(390, 462, 415, 124))
         self.label_boards.setGeometry(QtCore.QRect(16, 26, 180, 26))
         self.spinBox_boards.setGeometry(QtCore.QRect(204, 26, 95, 26))
@@ -148,6 +156,12 @@ class MyWindow(QMainWindow, Ui_MainWindow):
 
         self.start_btn.setGeometry(QtCore.QRect(390, 738, 110, 40))
         self.progressBar.setGeometry(QtCore.QRect(515, 738, 290, 40))
+
+        self.label_elapsed_time = QLabel("Elapsed: 00:00:00", parent=self.centralwidget)
+        self.label_elapsed_time.setGeometry(QtCore.QRect(390, 784, 415, 22))
+        elapsed_font = QtGui.QFont("Segoe UI", 10, QtGui.QFont.Weight.Bold)
+        self.label_elapsed_time.setFont(elapsed_font)
+        self.label_elapsed_time.setStyleSheet("color: #333333;")
 
         self.groupBox_limits = QGroupBox("Bad-Electrode Limits (Auto-Exclude)", parent=self.centralwidget)
         self.groupBox_limits.setGeometry(QtCore.QRect(390, 594, 415, 134))
@@ -263,6 +277,32 @@ class MyWindow(QMainWindow, Ui_MainWindow):
         self._emit_current_sample_rate()
         self._emit_current_limits()
         self.sig_start_measurement.emit()
+
+    @staticmethod
+    def _format_elapsed(seconds: float) -> str:
+        total_secs = max(0, int(seconds))
+        hours, rem = divmod(total_secs, 3600)
+        minutes, secs = divmod(rem, 60)
+        return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+
+    def _update_elapsed_display(self):
+        if self._meas_start_time is None:
+            return
+        elapsed = time.monotonic() - self._meas_start_time
+        self.label_elapsed_time.setText(f"Elapsed: {self._format_elapsed(elapsed)}")
+
+    def _on_measurement_started(self):
+        self._meas_start_time = time.monotonic()
+        self.label_elapsed_time.setText("Elapsed: 00:00:00")
+        self.label_elapsed_time.setStyleSheet("color: #1565C0;")
+        self._elapsed_timer.start()
+
+    def _on_measurement_finished(self):
+        self._elapsed_timer.stop()
+        if self._meas_start_time is not None:
+            elapsed = time.monotonic() - self._meas_start_time
+            self.label_elapsed_time.setText(f"Elapsed: {self._format_elapsed(elapsed)} (Done)")
+            self.label_elapsed_time.setStyleSheet("color: #2E7D32;")
 
     def _on_excluded_reset(self):
         self._excluded_electrodes.clear()
