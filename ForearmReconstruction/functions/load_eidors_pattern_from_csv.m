@@ -4,11 +4,17 @@ function stim = load_eidors_pattern_from_csv(csv_path, n_elecs)
 %   stim_id, stim_pos, stim_neg, meas_pos, meas_neg
 % and converts it into the standard EIDORS stimulation struct array.
 
-if nargin < 2
-    n_elecs = 64;
-end
-
 t = readtable(csv_path);
+if ismember('stim_pos', t.Properties.VariableNames)
+    max_e = max([t.stim_pos; t.stim_neg; t.meas_pos; t.meas_neg]);
+else
+    max_e = max([t.src_elec; t.snk_elec; t.meas_pos_elec; t.meas_neg_elec]);
+end
+if nargin < 2 || isempty(n_elecs)
+    n_elecs = max(64, max_e);
+else
+    n_elecs = max(n_elecs, max_e);
+end
 stim_ids = unique(t.stim_id);
 n_stims = length(stim_ids);
 

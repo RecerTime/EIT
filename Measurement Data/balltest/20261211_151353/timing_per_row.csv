@@ -1,0 +1,2 @@
+meas_idx,pos_idx,stim_idx,pair_idx,inj_src,inj_snk,meas_pos,meas_neg,total_ms,stepper_ms,modbus_reset_ms,modbus_connect_ms,mux_settle_ms,awg_config_ms,tone_settle_ms,adc_capture_ms,usb_transfer_ms,dsp_demod_ms,csv_write_ms,ui_emit_ms,other_ms
+1,1,1,1,1,2,3,4,390.963,25961.932,63.348,128.085,15.027,2.614,32.615,135.838,7.963,5.027,0.028,0.087,0.0

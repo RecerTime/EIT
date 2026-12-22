@@ -52,28 +52,26 @@ addParameter(p, 'PositivityWeight', 12.0, @isnumeric);
 addParameter(p, 'UseHuber', false, @islogical);
 addParameter(p, 'UseFdSoftPrior', false, @islogical);
 addParameter(p, 'ReconstructPermittivity', false, @islogical);
+addParameter(p, 'BackgroundEpsR', 80.0, @isnumeric);
+addParameter(p, 'PermittivityFreqHz', [], @isnumeric);
 parse(p, vh_csv_path, vi_csv_path, varargin{:});
 
 opts = p.Results;
 is_single_meas = isempty(opts.vh_csv_path) || strlength(string(opts.vh_csv_path)) == 0;
 
-% 1. Read measurement CSV(s) using the unified reader
-read_args = {'FreqIndex', opts.FreqIndex, 'ValueType', opts.ValueType};
+% 1. Obtain forward model first so NElecs matches the electrode config (e.g. 64 or 96)
+fmdl = resolve_forward_model(opts);
+
+% 2. Read measurement CSV(s) using the unified reader
+read_args = {'FreqIndex', opts.FreqIndex, 'ValueType', opts.ValueType, 'NElecs', numel(fmdl.electrode)};
 if ~isempty(opts.ControlCSV); read_args = [read_args, {'ControlCSV', opts.ControlCSV}]; end
 if ~isempty(opts.FreqHz);     read_args = [read_args, {'FreqHz', opts.FreqHz}];         end
 vi_data = read_measurement_csv(vi_csv_path, read_args{:});
 
 if ~is_single_meas
     vh_data = read_measurement_csv(vh_csv_path, read_args{:});
-    if numel(vh_data.meas) ~= numel(vi_data.meas)
-        error('reconstruct_from_measurement_csv:LengthMismatch', ...
-            'Reference CSV has %d measurements, inhomogeneous CSV has %d.', ...
-            numel(vh_data.meas), numel(vi_data.meas));
-    end
+    [vh_data, vi_data] = align_difference_pair(vh_data, vi_data, numel(fmdl.electrode));
 end
-
-% 2. Obtain forward model
-fmdl = resolve_forward_model(opts);
 
 % 3. Attach stimulation pattern parsed from control CSV
 fmdl.stimulation = vi_data.stim;
@@ -191,6 +189,48 @@ else
     stats.nl_rel_res = stats.fwd_rel_res;
     stats.t_total = toc(t_start);
 end
+imgr.multi_freq_hf_avg = logical(opts.MultiFreqHFAvg);
+
+% Per-frequency conductivity reconstructions whenever MultiFreqHFAvg is false
+if ~opts.MultiFreqHFAvg && isfield(vi_data, 'freqs') && ~isempty(vi_data.freqs)
+    n_f = numel(vi_data.freqs);
+    fk_prim = min(max(1, round(opts.FreqIndex)), n_f);
+    if ~isempty(opts.FreqHz)
+        [~, fk_prim] = min(abs(vi_data.freqs - opts.FreqHz));
+    end
+    per_freq = repmat(struct('freq_idx', 0, 'freq_hz', 0, 'elem_data', [], ...
+        'abs_elem_data', [], 'vh_meas', [], 'vi_meas', [], 'gain', 1.0), n_f, 1);
+    for fk = 1:n_f
+        if fk == fk_prim
+            per_freq(fk).freq_idx      = fk;
+            per_freq(fk).freq_hz       = double(vi_data.freqs(fk));
+            per_freq(fk).elem_data     = imgr.elem_data;
+            per_freq(fk).abs_elem_data = imgr.abs_elem_data;
+            per_freq(fk).vh_meas       = vh_ref(mask);
+            per_freq(fk).vi_meas       = vi_cal(mask);
+            per_freq(fk).gain          = gain;
+        else
+            vi_rk = extract_single_freq_signal(vi_data, fk, opts.ValueType);
+            [mk, ~] = detect_and_prune_channels(vi_rk, vi_rk, vi_data, vh_ref, elecs, n_elecs, opts);
+            [vi_ck, gk, ~] = calibrate_real_voltages(vi_rk, vh_ref, elecs, mk, n_elecs, opts);
+            if strcmp(recon_method, 'robust_tv_gn')
+                [imgr_k, ~] = solve_robust_tv_gn(fmdl, img_bkg, vh_ref, J_hom, vi_ck, mk, ...
+                    centroids, vols, d_bdry, sigma_bkg, n_iter, fd_support, opts);
+            else
+                [imgr_k, ~] = solve_fast_dual_iter(fmdl, img_bkg, vh_ref, J_hom, vi_ck, mk, ...
+                    sigma_bkg, n_iter, solver_opts);
+            end
+            per_freq(fk).freq_idx      = fk;
+            per_freq(fk).freq_hz       = double(vi_data.freqs(fk));
+            per_freq(fk).elem_data     = imgr_k.elem_data;
+            per_freq(fk).abs_elem_data = imgr_k.abs_elem_data;
+            per_freq(fk).vh_meas       = vh_ref(mk);
+            per_freq(fk).vi_meas       = vi_ck(mk);
+            per_freq(fk).gain          = gk;
+        end
+    end
+    imgr.per_freq = per_freq;
+end
 
 % Attach permittivity outputs if reconstructed
 if eps_out.active
@@ -279,7 +319,7 @@ if ~isempty(opts.ConfigCSV)
             end
         end
     end
-    fmdl = build_placement_mesh(cfg_path, struct('maxh', 0.85, 'force_rebuild', false));
+    fmdl = build_placement_mesh(cfg_path, struct('force_rebuild', false));
 else
     fmdl_file = fullfile(forearm_root, 'forearm_fmdl.mat');
     if ~exist(fmdl_file, 'file')
@@ -665,10 +705,16 @@ centroids = (nodes(elems(:,1),:) + nodes(elems(:,2),:) + nodes(elems(:,3),:) + n
 vols = get_elem_volume(fmdl);
 
 z = centroids(:,3);
-a_z = 5.0 + (z ./ 20.0) * (3.0 - 5.0);
-b_z = 4.25 + (z ./ 20.0) * (2.25 - 4.25);
-rho = sqrt((centroids(:,1) ./ a_z).^2 + (centroids(:,2) ./ b_z).^2);
-d_bdry = max(0, (1 - rho) .* (0.5 * (a_z + b_z)));
+if isfield(fmdl, 'tank_meta') && strcmpi(fmdl.tank_meta.geometry, 'tank')
+    R_tank = fmdl.tank_meta.radius;
+    rho = sqrt(centroids(:,1).^2 + centroids(:,2).^2) / R_tank;
+    d_bdry = max(0, (1 - rho) * R_tank);
+else
+    a_z = 5.0 + (z ./ 20.0) * (3.0 - 5.0);
+    b_z = 4.25 + (z ./ 20.0) * (2.25 - 4.25);
+    rho = sqrt((centroids(:,1) ./ a_z).^2 + (centroids(:,2) ./ b_z).^2);
+    d_bdry = max(0, (1 - rho) .* (0.5 * (a_z + b_z)));
+end
 
 d_elec = inf(N, 1);
 for ei = 1:numel(fmdl.electrode)
@@ -802,6 +848,189 @@ kf = size(vi_data.amp, 2);
 if isfield(vi_data, 'freqs') && any(vi_data.freqs >= 2000)
     kf = find(vi_data.freqs >= 2000, 1, 'last');
 end
+end
+
+function [vh_data, vi_data] = align_difference_pair(vh_data, vi_data, n_elecs)
+% ALIGN_DIFFERENCE_PAIR Intersect valid row masks when blank/skipped Vref rows differ between vh and vi.
+if isfield(vh_data, 'valid_mask') && isfield(vi_data, 'valid_mask') && ...
+        numel(vh_data.valid_mask) == numel(vi_data.valid_mask)
+    if ~isequal(vh_data.valid_mask, vi_data.valid_mask)
+        common_mask = vh_data.valid_mask & vi_data.valid_mask;
+        if ~any(common_mask)
+            error('reconstruct_from_measurement_csv:NoCommonValidRows', ...
+                'Reference and inhomogeneous CSVs share zero valid measurement rows.');
+        end
+        keep_h = common_mask(vh_data.valid_mask);
+        keep_i = common_mask(vi_data.valid_mask);
+        vh_data = subset_meas_struct(vh_data, keep_h, common_mask, n_elecs);
+        vi_data = subset_meas_struct(vi_data, keep_i, common_mask, n_elecs);
+    end
+elseif numel(vh_data.meas) ~= numel(vi_data.meas)
+    error('reconstruct_from_measurement_csv:LengthMismatch', ...
+        'Reference CSV has %d measurements, inhomogeneous CSV has %d.', ...
+        numel(vh_data.meas), numel(vi_data.meas));
+end
+end
+
+function S = subset_meas_struct(S, keep, common_mask, n_elecs)
+S.rms           = S.rms(keep, :);
+S.rms_total     = S.rms_total(keep);
+S.amp           = S.amp(keep, :);
+S.ref           = S.ref(keep, :);
+S.phase_diff    = S.phase_diff(keep, :);
+S.complex_v     = S.complex_v(keep, :);
+S.meas          = S.meas(keep);
+S.valid_mask    = common_mask;
+S.src_elec      = S.src_elec(keep);
+S.snk_elec      = S.snk_elec(keep);
+S.meas_pos_elec = S.meas_pos_elec(keep);
+S.meas_neg_elec = S.meas_neg_elec(keep);
+
+T_ctrl = readtable(S.control_csv);
+if ismember('stim_id', T_ctrl.Properties.VariableNames)
+    sids = T_ctrl.stim_id(common_mask);
+else
+    sids = (1:sum(common_mask))';
+end
+uniq_s = unique(sids, 'stable');
+stim = struct();
+for k = 1:numel(uniq_s)
+    m = (sids == uniq_s(k));
+    sp = zeros(n_elecs, 1);
+    sp(S.src_elec(find(m, 1, 'first'))) = 1.0;
+    sp(S.snk_elec(find(m, 1, 'first'))) = -1.0;
+    stim(k).stim_pattern = sp;
+    stim(k).stimulation = 'Amp';
+    mps = S.meas_pos_elec(m);
+    mns = S.meas_neg_elec(m);
+    mp = sparse(numel(mps), n_elecs);
+    for r = 1:numel(mps)
+        mp(r, mps(r)) = 1.0;
+        mp(r, mns(r)) = -1.0;
+    end
+    stim(k).meas_pattern = mp;
+end
+S.stim = stim;
+end
+
+function [v_re, v_mad_ref, hf_freqs_used] = extract_diff_real_measurement(mdata, opts)
+% EXTRACT_DIFF_REAL_MEASUREMENT Reference-normalized in-phase voltage for two-CSV difference EIT.
+if opts.MultiFreqHFAvg
+    [v_re, v_mad_ref, hf_freqs_used] = extract_real_measurement(mdata, opts);
+    return;
+end
+hf_freqs_used = [];
+fk = min(max(1, round(opts.FreqIndex)), size(mdata.amp, 2));
+if ~isempty(opts.FreqHz) && isfield(mdata, 'freqs')
+    [~, fk] = min(abs(mdata.freqs - opts.FreqHz));
+end
+if isfield(mdata, 'ref') && ~isempty(mdata.ref) && any(mdata.ref(:, fk) > 0)
+    v_re = (double(mdata.amp(:, fk)) ./ max(1e-12, double(mdata.ref(:, fk)))) .* ...
+        cosd(double(mdata.phase_diff(:, fk)));
+else
+    v_re = double(mdata.meas(:));
+end
+v_mad_ref = v_re;
+end
+
+function eps_out = reconstruct_difference_permittivity(vh_data, vi_data, vh_ref, J_hom, fmdl, mask, d_bdry, d_elec, sigma_bkg, opts)
+% RECONSTRUCT_DIFFERENCE_PERMITTIVITY Per-channel reference phase de-rotation + complex dual permittivity solve.
+kf = select_permittivity_freq_index(vi_data, opts);
+freq_hz = double(vi_data.freqs(kf));
+
+if isfield(vh_data, 'ref') && ~isempty(vh_data.ref) && any(vh_data.ref(:, kf) > 0)
+    ref_h = max(1e-12, double(vh_data.ref(:, kf)));
+else
+    ref_h = 1.0;
+end
+if isfield(vi_data, 'ref') && ~isempty(vi_data.ref) && any(vi_data.ref(:, kf) > 0)
+    ref_i = max(1e-12, double(vi_data.ref(:, kf)));
+else
+    ref_i = 1.0;
+end
+
+vh_c = (double(vh_data.amp(:, kf)) ./ ref_h) .* exp(1i * deg2rad(double(vh_data.phase_diff(:, kf))));
+vi_c = (double(vi_data.amp(:, kf)) ./ ref_i) .* exp(1i * deg2rad(double(vi_data.phase_diff(:, kf))));
+
+pol_g = sign(real(vh_c(mask)' * vh_ref(mask)));
+if pol_g == 0; pol_g = 1.0; end
+sgn_ref = pol_g * sign(vh_ref);
+sgn_ref(sgn_ref == 0) = 1.0;
+
+skew_before_deg = sqrt(mean(rad2deg(angle(vh_c(mask) .* sgn_ref(mask))).^2));
+
+% De-rotate each channel by its measured homogeneous hardware phase transfer function e^{i*psi_m}
+u_rot = ones(size(vh_c));
+nz = abs(vh_c) > 1e-15;
+u_rot(nz) = (vh_c(nz) .* sgn_ref(nz)) ./ abs(vh_c(nz));
+
+vh_derot = vh_c ./ u_rot;
+vi_derot = vi_c ./ u_rot;
+
+if opts.CalibrateGain
+    gc = (real(vh_derot(mask))' * vh_ref(mask)) / max(1e-30, vh_ref(mask)' * vh_ref(mask));
+    if abs(gc) < 1e-30; gc = 1.0; end
+else
+    gc = 1.0;
+end
+vh_cal_c = vh_derot / gc;
+vi_cal_c = vi_derot / gc;
+
+sgn_vh = sign(vh_ref(mask)); sgn_vh(sgn_vh == 0) = 1.0;
+skew_after_deg = sqrt(mean(rad2deg(angle(vh_cal_c(mask) .* sgn_vh)).^2));
+
+eps0 = 8.854187817e-12;
+omega = 2 * pi * freq_hz;
+gamma_bkg = sigma_bkg + 1i * omega * eps0 * opts.BackgroundEpsR;
+c_scale = sigma_bkg / gamma_bkg;
+
+J_m = J_hom(mask, :);
+col_norms = max(sum(J_m.^2, 1)', 1e-14);
+if strcmpi(opts.Prior, 'noser')
+    d0_base = col_norms .^ opts.NoserExponent;
+else
+    d0_base = ones(size(J_m, 2), 1);
+end
+shell_w = 1.0 + 2.5 * exp(-(d_bdry / 0.45).^2) + 1.5 * exp(-(d_elec / 0.55).^2);
+d0_eps = d0_base .* shell_w;
+
+imgr_c0 = forearm_complex_fast_solver(vh_cal_c(mask), vi_cal_c(mask), J_m, fmdl, ...
+    struct('freq', freq_hz, 'hp', opts.Hyperparameter, 'noser_exponent', opts.NoserExponent, ...
+           'c_scale', c_scale, 'd0_cache', d0_eps));
+
+rf_im = abs(imag(vi_cal_c(mask) - vh_cal_c(mask)) - imag(c_scale * (J_m * imgr_c0.delta_gamma)));
+med_vh = max(1e-12, median(abs(vh_ref(mask))));
+sm = max(1e-6 * med_vh, 1.4826 * median(rf_im));
+w_huber = min(1.0, (2.0 * sm) ./ max(rf_im, 1e-15));
+w_huber = w_huber / max(1e-12, mean(w_huber));
+
+[imgr_eps, ~, ~] = forearm_complex_fast_solver(vh_cal_c(mask), vi_cal_c(mask), J_m, fmdl, ...
+    struct('freq', freq_hz, 'hp', opts.Hyperparameter, 'noser_exponent', opts.NoserExponent, ...
+           'c_scale', c_scale, 'd0_cache', d0_eps, 'weights', w_huber));
+
+eps_out = struct('active', true, 'freq_hz', freq_hz, ...
+    'delta_eps_r', imgr_eps.delta_eps_r, 'delta_eps', imgr_eps.delta_eps, ...
+    'img_eps', imgr_eps.img_eps, 'skew_before_deg', skew_before_deg, ...
+    'skew_after_deg', skew_after_deg);
+end
+
+function kf = select_permittivity_freq_index(mdata, opts)
+kf = size(mdata.amp, 2);
+if isfield(mdata, 'freqs') && ~isempty(mdata.freqs)
+    if ~isempty(opts.PermittivityFreqHz)
+        [~, kf] = min(abs(mdata.freqs - opts.PermittivityFreqHz));
+    elseif ~isempty(opts.FreqHz)
+        [~, kf] = min(abs(mdata.freqs - opts.FreqHz));
+    elseif any(mdata.freqs >= 2000)
+        kf = find(mdata.freqs >= 2000, 1, 'last');
+    end
+end
+kf = min(max(1, kf), size(mdata.amp, 2));
+end
+
+function eps_out = reconstruct_deskewed_permittivity(vi_data, vh_ref, J_hom, fmdl, elecs, mask, d_bdry, d_elec, n_elecs, opts)
+% RECONSTRUCT_DESKEWED_PERMITTIVITY Antisymmetric phase de-skewing + quadrature permittivity.
+kf = select_permittivity_freq_index(vi_data, opts);
 freq_hz = vi_data.freqs(kf);
 vc = (double(vi_data.amp(:, kf)) ./ max(1e-12, double(vi_data.ref(:, kf)))) .* ...
      exp(1i * deg2rad(double(vi_data.phase_diff(:, kf))));
@@ -813,20 +1042,29 @@ vc_cal = vc / gc;
 
 vh_m = vh_ref(mask);
 J_m = J_hom(mask, :);
+col_norms = max(sum(J_m.^2, 1)', 1e-14);
+if strcmpi(opts.Prior, 'noser')
+    d0_base = col_norms .^ opts.NoserExponent;
+else
+    d0_base = ones(size(J_m, 2), 1);
+end
 shell_w = 1.0 + 4.0 * exp(-(d_bdry / 0.50).^2) + 2.0 * exp(-(d_elec / 0.65).^2);
+d0_eps = d0_base .* shell_w;
 
+hp_eps = max(0.10, opts.Hyperparameter);
 imgr_init = forearm_complex_fast_solver(vh_m, vc_cal(mask), J_m, fmdl, ...
-    struct('freq', freq_hz, 'hp', 0.10, 'd0_cache', shell_w));
+    struct('freq', freq_hz, 'hp', hp_eps, 'noser_exponent', opts.NoserExponent, 'd0_cache', d0_eps));
 rf = abs((vc_cal(mask) - vh_m) - J_m * imgr_init.delta_gamma);
-sm = max(1e-4, 1.4826 * median(rf));
+sm = max(1e-4 * max(1e-12, median(abs(vh_m))), 1.4826 * median(rf));
 w_huber = min(1.0, (1.5 * sm) ./ max(rf, 1e-12));
 w_huber = w_huber / mean(w_huber);
 
-w_im_snr = w_huber .* (abs(vh_m).^2 ./ (abs(vh_m).^2 + 0.03^2));
+snr_thr = 0.05 * max(1e-12, median(abs(vh_m)));
+w_im_snr = w_huber .* (abs(vh_m).^2 ./ (abs(vh_m).^2 + snr_thr^2));
 w_im_snr = w_im_snr / mean(w_im_snr);
 
 [imgr_eps, ~, ~] = forearm_complex_fast_solver(vh_m, vh_m + 1i * im_dsk(mask), J_m, fmdl, ...
-    struct('freq', freq_hz, 'hp', 0.10, 'd0_cache', shell_w, 'weights', w_im_snr));
+    struct('freq', freq_hz, 'hp', hp_eps, 'noser_exponent', opts.NoserExponent, 'd0_cache', d0_eps, 'weights', w_im_snr));
 
 eps_out = struct('active', true, 'freq_hz', freq_hz, ...
     'delta_eps_r', imgr_eps.delta_eps_r, 'delta_eps', imgr_eps.delta_eps, ...
@@ -859,7 +1097,29 @@ for i = 1:Mc
 end
 
 if size(pairs, 1) < 20
-    im_dsk = imag(vc_cal); r_before = NaN; r_after = NaN;
+    % Fallback for non-reciprocal patterns (e.g. 45 / 337.5 tank pattern):
+    % Fit global + antisymmetric (drive - sense) per-electrode hardware phase skew
+    med_vh = max(1e-12, median(abs(vh(idx_m))));
+    kp_m = idx_m(abs(vh(idx_m)) > 0.05 * med_vh & abs(real(vc_cal(idx_m))) > 1e-15);
+    if numel(kp_m) < 10
+        im_dsk = imag(vc_cal); r_before = NaN; r_after = NaN;
+        return;
+    end
+    A_full = zeros(numel(vc_cal), n_elecs + 1);
+    A_full(:, 1) = 1.0;
+    for ii = 1:numel(vc_cal)
+        A_full(ii, 1 + elecs(ii,1)) = A_full(ii, 1 + elecs(ii,1)) + 0.5;
+        A_full(ii, 1 + elecs(ii,2)) = A_full(ii, 1 + elecs(ii,2)) + 0.5;
+        A_full(ii, 1 + elecs(ii,3)) = A_full(ii, 1 + elecs(ii,3)) - 0.5;
+        A_full(ii, 1 + elecs(ii,4)) = A_full(ii, 1 + elecs(ii,4)) - 0.5;
+    end
+    dph = imag(vc_cal(kp_m)) ./ real(vc_cal(kp_m));
+    Ak = A_full(kp_m, :);
+    reg_d = diag([0, 2.0 * ones(1, n_elecs)]);
+    skew_k = (Ak' * Ak + reg_d) \ (Ak' * dph);
+    im_dsk = imag(vc_cal) - real(vc_cal) .* (A_full * skew_k);
+    r_before = sqrt(mean(rad2deg(atan(dph)).^2));
+    r_after  = sqrt(mean(rad2deg(atan(im_dsk(kp_m) ./ real(vc_cal(kp_m)))).^2));
     return;
 end
 
@@ -958,7 +1218,12 @@ for gn_it = 1:n_gn
 
     col_norms = max(sum(Jw.^2, 1)', 1e-12);
     s_dens = sqrt(col_norms) ./ vols;
-    s_med = median(s_dens(d_bdry >= 0.6 & centroids(:,3)>=5 & centroids(:,3)<=15));
+    if isfield(fmdl, 'tank_meta') && strcmpi(fmdl.tank_meta.geometry, 'tank')
+        z_lo = min(fmdl.tank_meta.z_rings); z_hi = max(fmdl.tank_meta.z_rings);
+        s_med = median(s_dens(d_bdry >= 0.6 & centroids(:,3)>=z_lo & centroids(:,3)<=z_hi));
+    else
+        s_med = median(s_dens(d_bdry >= 0.6 & centroids(:,3)>=5 & centroids(:,3)<=15));
+    end
     Rb = vols .* (max(s_dens, 0.35 * s_med) .^ 0.50);
     Rb(bshell) = opts.ShellRegWeight * Rb(bshell);
     if ~isempty(fd_support)
@@ -972,6 +1237,10 @@ for gn_it = 1:n_gn
     s_e = 0.5 * (Rb(eA) + Rb(eB));
     geom_w = s_e .* (bxy * c_xy + bz * c_z);
     geom_w(~int_edge) = 0;
+
+    sig_floor = min(0.008, 0.05 * sigma_bkg);
+    dx_ceil   = max(0.160, 0.80 * sigma_bkg);
+    sig_ceil  = max(0.350, 2.50 * sigma_bkg);
 
     J_cur_s = single(J_cur);
     if gn_it == 1
@@ -991,8 +1260,8 @@ for gn_it = 1:n_gn
             afun = @(x) R_mat * x + double(J_cur_s' * (w_ch .* (J_cur_s * single(x))));
             [dx, ~] = pcg(afun, rhs, 8e-4, 45, L_ich, L_ich', dx);
         end
-        dx(bshell)  = max(-(sigma_bkg - 0.008), min(0.160, dx(bshell)));
-        dx(~bshell) = max(-(sigma_bkg - 0.008), dx(~bshell));
+        dx(bshell)  = max(-(sigma_bkg - sig_floor), min(dx_ceil, dx(bshell)));
+        dx(~bshell) = max(-(sigma_bkg - sig_floor), dx(~bshell));
     else
         clear Jw;
         ddx = zeros(N, 1);
@@ -1008,14 +1277,14 @@ for gn_it = 1:n_gn
             rhs_gn = J_cur' * (w_ch .* res_cur) - R_mat * dx;
             afun_gn = @(x) R_mat * x + double(J_cur_s' * (w_ch .* (J_cur_s * single(x))));
             [ddx, ~] = pcg(afun_gn, rhs_gn, 1e-3, 40, L_ich, L_ich', ddx);
-            dx_trial = max(-(sigma_bkg - 0.008), min(0.160, dx + step_size * ddx));
+            dx_trial = max(-(sigma_bkg - sig_floor), min(dx_ceil, dx + step_size * ddx));
         end
         dx = dx_trial;
     end
 
     clear J_cur J_cur_s;
     eidors_cache('clear_all');
-    img_gn = mk_image(fmdl, max(0.008, min(0.35, sigma_bkg + dx)));
+    img_gn = mk_image(fmdl, max(sig_floor, min(sig_ceil, sigma_bkg + dx)));
     v_next = fwd_solve(img_gn).meas;
     v_cur = v_next(idx);
     C_gn = corrcoef(v_cur, vi_m);

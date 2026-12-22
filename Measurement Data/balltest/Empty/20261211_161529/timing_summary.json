@@ -1,0 +1,160 @@
+{
+  "n_measurements_completed": 896,
+  "n_measurements_planned": 896,
+  "total_wall_s": 426.6288,
+  "total_wall_min": 7.11,
+  "mean_row_ms": 379.585,
+  "median_row_ms": 377.687,
+  "ad_config": {
+    "driver": "AD_coherent",
+    "sample_rate_hz": 250000.0,
+    "n_samples": 16384,
+    "n_averages": 1,
+    "mux_settle_s": 0.003,
+    "tone_settle_s": 0.006,
+    "exc_freqs_hz": [
+      1022.339,
+      9979.248
+    ]
+  },
+  "stages": {
+    "stepper_ms": {
+      "label": "Stepper motor move & wait",
+      "total_s": 60.5246,
+      "pct_of_wall": 14.19,
+      "mean_ms": 67.55,
+      "median_ms": 0.0,
+      "p95_ms": 0.0,
+      "max_ms": 25966.11
+    },
+    "modbus_reset_ms": {
+      "label": "Modbus CrossPointReset (x2 boards)",
+      "total_s": 47.2801,
+      "pct_of_wall": 11.08,
+      "mean_ms": 52.768,
+      "median_ms": 51.942,
+      "p95_ms": 63.636,
+      "max_ms": 70.032
+    },
+    "modbus_connect_ms": {
+      "label": "Modbus CrossPointConnect (x4 pins)",
+      "total_s": 112.5516,
+      "pct_of_wall": 26.38,
+      "mean_ms": 125.616,
+      "median_ms": 125.627,
+      "p95_ms": 127.444,
+      "max_ms": 128.952
+    },
+    "mux_settle_ms": {
+      "label": "AD mux_settle sleep",
+      "total_s": 13.7688,
+      "pct_of_wall": 3.23,
+      "mean_ms": 15.367,
+      "median_ms": 15.393,
+      "p95_ms": 15.92,
+      "max_ms": 16.435
+    },
+    "awg_config_ms": {
+      "label": "AD AWG configure & cold stop",
+      "total_s": 2.9883,
+      "pct_of_wall": 0.7,
+      "mean_ms": 3.335,
+      "median_ms": 3.434,
+      "p95_ms": 4.826,
+      "max_ms": 8.528
+    },
+    "tone_settle_ms": {
+      "label": "AD tone_settle sleep (all freqs)",
+      "total_s": 27.1578,
+      "pct_of_wall": 6.37,
+      "mean_ms": 30.31,
+      "median_ms": 31.697,
+      "p95_ms": 35.993,
+      "max_ms": 36.779
+    },
+    "adc_capture_ms": {
+      "label": "AD ADC hardware frame capture",
+      "total_s": 122.6475,
+      "pct_of_wall": 28.75,
+      "mean_ms": 136.883,
+      "median_ms": 136.558,
+      "p95_ms": 139.591,
+      "max_ms": 140.546
+    },
+    "usb_transfer_ms": {
+      "label": "AD USB buffer read & Python copy",
+      "total_s": 9.5983,
+      "pct_of_wall": 2.25,
+      "mean_ms": 10.712,
+      "median_ms": 7.685,
+      "p95_ms": 19.881,
+      "max_ms": 31.278
+    },
+    "dsp_demod_ms": {
+      "label": "AD DSP demodulation (DFT/DLIA)",
+      "total_s": 3.7014,
+      "pct_of_wall": 0.87,
+      "mean_ms": 4.131,
+      "median_ms": 3.796,
+      "p95_ms": 7.858,
+      "max_ms": 15.573
+    },
+    "csv_write_ms": {
+      "label": "CSV row serialize & write",
+      "total_s": 0.0243,
+      "pct_of_wall": 0.01,
+      "mean_ms": 0.027,
+      "median_ms": 0.024,
+      "p95_ms": 0.048,
+      "max_ms": 0.185
+    },
+    "ui_emit_ms": {
+      "label": "Qt UI & log signal emit",
+      "total_s": 0.2115,
+      "pct_of_wall": 0.05,
+      "mean_ms": 0.236,
+      "median_ms": 0.06,
+      "p95_ms": 0.528,
+      "max_ms": 11.59
+    },
+    "other_ms": {
+      "label": "Loop / Python overhead",
+      "total_s": 0.177,
+      "pct_of_wall": 0.04,
+      "mean_ms": 0.197,
+      "median_ms": 0.191,
+      "p95_ms": 0.271,
+      "max_ms": 3.973
+    }
+  },
+  "csv_header_s": 0.0001,
+  "csv_flush_s": 0.0003,
+  "qlog_io": {
+    "csv_serialize_s": 0.0131,
+    "csv_write_s": 0.0068,
+    "csv_flush_s": 0.0003,
+    "log_write_s": 0.4787,
+    "log_lines_written": 909
+  },
+  "unchanged_injection_rows": 832,
+  "per_frequency_mean_ms": [
+    {
+      "freq_hz": 1022.339,
+      "mean_tone_settle_ms": 13.56,
+      "mean_adc_capture_ms": 68.509,
+      "mean_usb_transfer_ms": 5.587,
+      "mean_dsp_demod_ms": 2.076,
+      "mean_awg_config_ms": 2.105,
+      "mean_total_ms": 91.836
+    },
+    {
+      "freq_hz": 9979.248,
+      "mean_tone_settle_ms": 16.75,
+      "mean_adc_capture_ms": 68.375,
+      "mean_usb_transfer_ms": 5.125,
+      "mean_dsp_demod_ms": 2.055,
+      "mean_awg_config_ms": 0.852,
+      "mean_total_ms": 93.157
+    }
+  ]
+}

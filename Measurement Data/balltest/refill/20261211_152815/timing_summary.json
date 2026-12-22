@@ -1,0 +1,160 @@
+{
+  "n_measurements_completed": 896,
+  "n_measurements_planned": 896,
+  "total_wall_s": 394.2218,
+  "total_wall_min": 6.57,
+  "mean_row_ms": 381.622,
+  "median_row_ms": 379.554,
+  "ad_config": {
+    "driver": "AD_coherent",
+    "sample_rate_hz": 250000.0,
+    "n_samples": 16384,
+    "n_averages": 1,
+    "mux_settle_s": 0.003,
+    "tone_settle_s": 0.006,
+    "exc_freqs_hz": [
+      1022.339,
+      9979.248
+    ]
+  },
+  "stages": {
+    "stepper_ms": {
+      "label": "Stepper motor move & wait",
+      "total_s": 34.871,
+      "pct_of_wall": 8.85,
+      "mean_ms": 38.919,
+      "median_ms": 0.0,
+      "p95_ms": 0.0,
+      "max_ms": 17375.245
+    },
+    "modbus_reset_ms": {
+      "label": "Modbus CrossPointReset (x2 boards)",
+      "total_s": 47.9327,
+      "pct_of_wall": 12.16,
+      "mean_ms": 53.496,
+      "median_ms": 52.183,
+      "p95_ms": 64.082,
+      "max_ms": 68.02
+    },
+    "modbus_connect_ms": {
+      "label": "Modbus CrossPointConnect (x4 pins)",
+      "total_s": 112.6115,
+      "pct_of_wall": 28.57,
+      "mean_ms": 125.682,
+      "median_ms": 125.725,
+      "p95_ms": 127.618,
+      "max_ms": 129.625
+    },
+    "mux_settle_ms": {
+      "label": "AD mux_settle sleep",
+      "total_s": 13.745,
+      "pct_of_wall": 3.49,
+      "mean_ms": 15.34,
+      "median_ms": 15.369,
+      "p95_ms": 15.902,
+      "max_ms": 16.496
+    },
+    "awg_config_ms": {
+      "label": "AD AWG configure & cold stop",
+      "total_s": 3.1167,
+      "pct_of_wall": 0.79,
+      "mean_ms": 3.478,
+      "median_ms": 3.77,
+      "p95_ms": 4.894,
+      "max_ms": 7.612
+    },
+    "tone_settle_ms": {
+      "label": "AD tone_settle sleep (all freqs)",
+      "total_s": 27.0779,
+      "pct_of_wall": 6.87,
+      "mean_ms": 30.221,
+      "median_ms": 31.46,
+      "p95_ms": 35.974,
+      "max_ms": 36.864
+    },
+    "adc_capture_ms": {
+      "label": "AD ADC hardware frame capture",
+      "total_s": 122.804,
+      "pct_of_wall": 31.15,
+      "mean_ms": 137.058,
+      "median_ms": 136.758,
+      "p95_ms": 139.925,
+      "max_ms": 141.957
+    },
+    "usb_transfer_ms": {
+      "label": "AD USB buffer read & Python copy",
+      "total_s": 10.361,
+      "pct_of_wall": 2.63,
+      "mean_ms": 11.564,
+      "median_ms": 8.091,
+      "p95_ms": 20.799,
+      "max_ms": 32.7
+    },
+    "dsp_demod_ms": {
+      "label": "AD DSP demodulation (DFT/DLIA)",
+      "total_s": 3.8481,
+      "pct_of_wall": 0.98,
+      "mean_ms": 4.295,
+      "median_ms": 3.888,
+      "p95_ms": 9.457,
+      "max_ms": 15.607
+    },
+    "csv_write_ms": {
+      "label": "CSV row serialize & write",
+      "total_s": 0.0246,
+      "pct_of_wall": 0.01,
+      "mean_ms": 0.027,
+      "median_ms": 0.024,
+      "p95_ms": 0.061,
+      "max_ms": 0.204
+    },
+    "ui_emit_ms": {
+      "label": "Qt UI & log signal emit",
+      "total_s": 0.2294,
+      "pct_of_wall": 0.06,
+      "mean_ms": 0.256,
+      "median_ms": 0.06,
+      "p95_ms": 1.155,
+      "max_ms": 8.828
+    },
+    "other_ms": {
+      "label": "Loop / Python overhead",
+      "total_s": 0.1811,
+      "pct_of_wall": 0.05,
+      "mean_ms": 0.202,
+      "median_ms": 0.2,
+      "p95_ms": 0.283,
+      "max_ms": 0.789
+    }
+  },
+  "csv_header_s": 0.0001,
+  "csv_flush_s": 0.0001,
+  "qlog_io": {
+    "csv_serialize_s": 0.0132,
+    "csv_write_s": 0.007,
+    "csv_flush_s": 0.0001,
+    "log_write_s": 0.4852,
+    "log_lines_written": 909
+  },
+  "unchanged_injection_rows": 832,
+  "per_frequency_mean_ms": [
+    {
+      "freq_hz": 1022.339,
+      "mean_tone_settle_ms": 13.445,
+      "mean_adc_capture_ms": 68.549,
+      "mean_usb_transfer_ms": 5.764,
+      "mean_dsp_demod_ms": 2.1,
+      "mean_awg_config_ms": 2.204,
+      "mean_total_ms": 92.061
+    },
+    {
+      "freq_hz": 9979.248,
+      "mean_tone_settle_ms": 16.776,
+      "mean_adc_capture_ms": 68.51,
+      "mean_usb_transfer_ms": 5.8,
+      "mean_dsp_demod_ms": 2.195,
+      "mean_awg_config_ms": 0.863,
+      "mean_total_ms": 94.143
+    }
+  ]
+}

@@ -1,0 +1,160 @@
+{
+  "n_measurements_completed": 896,
+  "n_measurements_planned": 896,
+  "total_wall_s": 392.38,
+  "total_wall_min": 6.54,
+  "mean_row_ms": 379.824,
+  "median_row_ms": 377.928,
+  "ad_config": {
+    "driver": "AD_coherent",
+    "sample_rate_hz": 250000.0,
+    "n_samples": 16384,
+    "n_averages": 1,
+    "mux_settle_s": 0.003,
+    "tone_settle_s": 0.006,
+    "exc_freqs_hz": [
+      1022.339,
+      9979.248
+    ]
+  },
+  "stages": {
+    "stepper_ms": {
+      "label": "Stepper motor move & wait",
+      "total_s": 34.6354,
+      "pct_of_wall": 8.83,
+      "mean_ms": 38.656,
+      "median_ms": 0.0,
+      "p95_ms": 0.0,
+      "max_ms": 17281.035
+    },
+    "modbus_reset_ms": {
+      "label": "Modbus CrossPointReset (x2 boards)",
+      "total_s": 47.5064,
+      "pct_of_wall": 12.11,
+      "mean_ms": 53.021,
+      "median_ms": 52.041,
+      "p95_ms": 63.305,
+      "max_ms": 83.262
+    },
+    "modbus_connect_ms": {
+      "label": "Modbus CrossPointConnect (x4 pins)",
+      "total_s": 112.4375,
+      "pct_of_wall": 28.66,
+      "mean_ms": 125.488,
+      "median_ms": 125.519,
+      "p95_ms": 127.291,
+      "max_ms": 128.416
+    },
+    "mux_settle_ms": {
+      "label": "AD mux_settle sleep",
+      "total_s": 13.7723,
+      "pct_of_wall": 3.51,
+      "mean_ms": 15.371,
+      "median_ms": 15.381,
+      "p95_ms": 15.905,
+      "max_ms": 16.557
+    },
+    "awg_config_ms": {
+      "label": "AD AWG configure & cold stop",
+      "total_s": 2.9376,
+      "pct_of_wall": 0.75,
+      "mean_ms": 3.279,
+      "median_ms": 3.209,
+      "p95_ms": 4.858,
+      "max_ms": 7.865
+    },
+    "tone_settle_ms": {
+      "label": "AD tone_settle sleep (all freqs)",
+      "total_s": 27.4594,
+      "pct_of_wall": 7.0,
+      "mean_ms": 30.647,
+      "median_ms": 31.788,
+      "p95_ms": 36.047,
+      "max_ms": 37.209
+    },
+    "adc_capture_ms": {
+      "label": "AD ADC hardware frame capture",
+      "total_s": 122.5473,
+      "pct_of_wall": 31.23,
+      "mean_ms": 136.772,
+      "median_ms": 136.413,
+      "p95_ms": 139.424,
+      "max_ms": 140.968
+    },
+    "usb_transfer_ms": {
+      "label": "AD USB buffer read & Python copy",
+      "total_s": 9.4416,
+      "pct_of_wall": 2.41,
+      "mean_ms": 10.538,
+      "median_ms": 7.728,
+      "p95_ms": 19.463,
+      "max_ms": 31.822
+    },
+    "dsp_demod_ms": {
+      "label": "AD DSP demodulation (DFT/DLIA)",
+      "total_s": 3.7697,
+      "pct_of_wall": 0.96,
+      "mean_ms": 4.207,
+      "median_ms": 3.849,
+      "p95_ms": 9.03,
+      "max_ms": 15.426
+    },
+    "csv_write_ms": {
+      "label": "CSV row serialize & write",
+      "total_s": 0.0292,
+      "pct_of_wall": 0.01,
+      "mean_ms": 0.033,
+      "median_ms": 0.024,
+      "p95_ms": 0.062,
+      "max_ms": 4.398
+    },
+    "ui_emit_ms": {
+      "label": "Qt UI & log signal emit",
+      "total_s": 0.2403,
+      "pct_of_wall": 0.06,
+      "mean_ms": 0.268,
+      "median_ms": 0.061,
+      "p95_ms": 0.576,
+      "max_ms": 10.204
+    },
+    "other_ms": {
+      "label": "Loop / Python overhead",
+      "total_s": 0.18,
+      "pct_of_wall": 0.05,
+      "mean_ms": 0.201,
+      "median_ms": 0.196,
+      "p95_ms": 0.295,
+      "max_ms": 0.834
+    }
+  },
+  "csv_header_s": 0.0001,
+  "csv_flush_s": 0.0004,
+  "qlog_io": {
+    "csv_serialize_s": 0.0133,
+    "csv_write_s": 0.0113,
+    "csv_flush_s": 0.0003,
+    "log_write_s": 0.4881,
+    "log_lines_written": 909
+  },
+  "unchanged_injection_rows": 832,
+  "per_frequency_mean_ms": [
+    {
+      "freq_hz": 1022.339,
+      "mean_tone_settle_ms": 13.609,
+      "mean_adc_capture_ms": 68.434,
+      "mean_usb_transfer_ms": 5.319,
+      "mean_dsp_demod_ms": 2.091,
+      "mean_awg_config_ms": 2.039,
+      "mean_total_ms": 91.491
+    },
+    {
+      "freq_hz": 9979.248,
+      "mean_tone_settle_ms": 17.038,
+      "mean_adc_capture_ms": 68.337,
+      "mean_usb_transfer_ms": 5.219,
+      "mean_dsp_demod_ms": 2.117,
+      "mean_awg_config_ms": 0.842,
+      "mean_total_ms": 93.553
+    }
+  ]
+}

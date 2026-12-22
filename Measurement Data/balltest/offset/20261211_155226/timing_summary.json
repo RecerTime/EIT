@@ -1,0 +1,160 @@
+{
+  "n_measurements_completed": 896,
+  "n_measurements_planned": 896,
+  "total_wall_s": 401.8577,
+  "total_wall_min": 6.698,
+  "mean_row_ms": 380.732,
+  "median_row_ms": 378.613,
+  "ad_config": {
+    "driver": "AD_coherent",
+    "sample_rate_hz": 250000.0,
+    "n_samples": 16384,
+    "n_averages": 1,
+    "mux_settle_s": 0.003,
+    "tone_settle_s": 0.006,
+    "exc_freqs_hz": [
+      1022.339,
+      9979.248
+    ]
+  },
+  "stages": {
+    "stepper_ms": {
+      "label": "Stepper motor move & wait",
+      "total_s": 34.7024,
+      "pct_of_wall": 8.64,
+      "mean_ms": 38.73,
+      "median_ms": 0.0,
+      "p95_ms": 0.0,
+      "max_ms": 17346.683
+    },
+    "modbus_reset_ms": {
+      "label": "Modbus CrossPointReset (x2 boards)",
+      "total_s": 47.4635,
+      "pct_of_wall": 11.81,
+      "mean_ms": 52.973,
+      "median_ms": 51.966,
+      "p95_ms": 63.548,
+      "max_ms": 68.953
+    },
+    "modbus_connect_ms": {
+      "label": "Modbus CrossPointConnect (x4 pins)",
+      "total_s": 112.6248,
+      "pct_of_wall": 28.03,
+      "mean_ms": 125.697,
+      "median_ms": 125.664,
+      "p95_ms": 127.643,
+      "max_ms": 128.58
+    },
+    "mux_settle_ms": {
+      "label": "AD mux_settle sleep",
+      "total_s": 13.7813,
+      "pct_of_wall": 3.43,
+      "mean_ms": 15.381,
+      "median_ms": 15.378,
+      "p95_ms": 15.945,
+      "max_ms": 16.736
+    },
+    "awg_config_ms": {
+      "label": "AD AWG configure & cold stop",
+      "total_s": 3.0862,
+      "pct_of_wall": 0.77,
+      "mean_ms": 3.444,
+      "median_ms": 3.586,
+      "p95_ms": 4.863,
+      "max_ms": 8.044
+    },
+    "tone_settle_ms": {
+      "label": "AD tone_settle sleep (all freqs)",
+      "total_s": 27.3315,
+      "pct_of_wall": 6.8,
+      "mean_ms": 30.504,
+      "median_ms": 31.462,
+      "p95_ms": 35.984,
+      "max_ms": 37.161
+    },
+    "adc_capture_ms": {
+      "label": "AD ADC hardware frame capture",
+      "total_s": 122.7311,
+      "pct_of_wall": 30.54,
+      "mean_ms": 136.977,
+      "median_ms": 136.686,
+      "p95_ms": 139.605,
+      "max_ms": 141.928
+    },
+    "usb_transfer_ms": {
+      "label": "AD USB buffer read & Python copy",
+      "total_s": 9.8378,
+      "pct_of_wall": 2.45,
+      "mean_ms": 10.98,
+      "median_ms": 7.876,
+      "p95_ms": 20.056,
+      "max_ms": 31.175
+    },
+    "dsp_demod_ms": {
+      "label": "AD DSP demodulation (DFT/DLIA)",
+      "total_s": 3.8494,
+      "pct_of_wall": 0.96,
+      "mean_ms": 4.296,
+      "median_ms": 3.857,
+      "p95_ms": 9.451,
+      "max_ms": 15.579
+    },
+    "csv_write_ms": {
+      "label": "CSV row serialize & write",
+      "total_s": 0.0247,
+      "pct_of_wall": 0.01,
+      "mean_ms": 0.028,
+      "median_ms": 0.024,
+      "p95_ms": 0.062,
+      "max_ms": 0.186
+    },
+    "ui_emit_ms": {
+      "label": "Qt UI & log signal emit",
+      "total_s": 0.2215,
+      "pct_of_wall": 0.06,
+      "mean_ms": 0.247,
+      "median_ms": 0.06,
+      "p95_ms": 0.592,
+      "max_ms": 15.306
+    },
+    "other_ms": {
+      "label": "Loop / Python overhead",
+      "total_s": 0.1836,
+      "pct_of_wall": 0.05,
+      "mean_ms": 0.205,
+      "median_ms": 0.2,
+      "p95_ms": 0.298,
+      "max_ms": 0.925
+    }
+  },
+  "csv_header_s": 0.0001,
+  "csv_flush_s": 0.0002,
+  "qlog_io": {
+    "csv_serialize_s": 0.0132,
+    "csv_write_s": 0.007,
+    "csv_flush_s": 0.0002,
+    "log_write_s": 0.5039,
+    "log_lines_written": 909
+  },
+  "unchanged_injection_rows": 832,
+  "per_frequency_mean_ms": [
+    {
+      "freq_hz": 1022.339,
+      "mean_tone_settle_ms": 13.517,
+      "mean_adc_capture_ms": 68.51,
+      "mean_usb_transfer_ms": 5.479,
+      "mean_dsp_demod_ms": 2.109,
+      "mean_awg_config_ms": 2.151,
+      "mean_total_ms": 91.765
+    },
+    {
+      "freq_hz": 9979.248,
+      "mean_tone_settle_ms": 16.987,
+      "mean_adc_capture_ms": 68.466,
+      "mean_usb_transfer_ms": 5.501,
+      "mean_dsp_demod_ms": 2.188,
+      "mean_awg_config_ms": 0.872,
+      "mean_total_ms": 94.014
+    }
+  ]
+}
