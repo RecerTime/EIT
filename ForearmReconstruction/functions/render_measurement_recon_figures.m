@@ -24,6 +24,8 @@ addParameter(p, 'BkgSigma', 0.140, @isnumeric);
 addParameter(p, 'DeltaEps', [], @isnumeric);
 addParameter(p, 'BkgEpsR', 80.0, @isnumeric);
 addParameter(p, 'ShowReference', true, @(x) islogical(x) || isnumeric(x));
+addParameter(p, 'IsoFraction', 0.3, @isnumeric);
+addParameter(p, 'LogColorScale', false, @(x) islogical(x) || isnumeric(x));
 addParameter(p, 'TagTitle', 'Real Measurement Reconstruction', @(x) ischar(x) || isstring(x));
 parse(p, fmdl, imgI_gt, imgr, vh_in, vi_in, out_dir, prefix, varargin{:});
 
@@ -36,7 +38,9 @@ if isempty(d_eps) && isfield(imgr, 'delta_eps_r') && ~isempty(imgr.delta_eps_r)
 end
 bkg_eps  = p.Results.BkgEpsR;
 show_ref = logical(p.Results.ShowReference);
-tag_ttl = char(p.Results.TagTitle);
+iso_frac = p.Results.IsoFraction;
+use_log  = logical(p.Results.LogColorScale);
+tag_ttl  = char(p.Results.TagTitle);
 tag_ttl_tex = strrep(strrep(tag_ttl, '\_', '_'), '_', '\_');
 
 is_tank = isfield(fmdl, 'tank_meta') && strcmpi(fmdl.tank_meta.geometry, 'tank');
@@ -47,7 +51,7 @@ end
 
 if ~exist(out_dir, 'dir'); mkdir(out_dir); end
 
-if isempty(imgI_gt) && (~is_tank || show_ref)
+if isempty(imgI_gt) && show_ref
     if is_tank
         [~, imgI_gt, ~] = tank_simulate_ball(fmdl, struct('sigma_bg', bkg_sig));
     else
@@ -59,19 +63,20 @@ end
 if is_tank
     f3d = fullfile(out_dir, sprintf('%s_3d_ball.png', prefix));
     fig1 = visualize_3d_ball(fmdl, imgI_gt, imgr, 'BkgSigma', bkg_sig, ...
-        'ShowReference', show_ref, 'Visible', 'off', 'SavePath', f3d);
+        'IsoFraction', iso_frac, 'ShowReference', show_ref, 'LogColorScale', use_log, ...
+        'Visible', 'off', 'SavePath', f3d);
     close(fig1);
     if ~isempty(d_eps)
         f3d_eps = fullfile(out_dir, sprintf('%s_3d_ball_permittivity.png', prefix));
         fig1_eps = visualize_3d_ball(fmdl, imgI_gt, imgr, 'BkgSigma', bkg_sig, ...
-            'ShowReference', show_ref, 'FieldData', d_eps, ...
+            'IsoFraction', iso_frac, 'ShowReference', show_ref, 'FieldData', d_eps, ...
             'QuantityLabel', 'Permittivity (\Delta\epsilon_r)', ...
             'IsoColor', [0.15, 0.72, 0.62], 'Visible', 'off', 'SavePath', f3d_eps);
         close(fig1_eps);
     end
 else
     f3d = fullfile(out_dir, sprintf('%s_3d_bones.png', prefix));
-    fig1 = visualize_3d_bones(fmdl, imgI_gt, imgr, 'Visible', 'off', 'SavePath', f3d);
+    fig1 = visualize_3d_bones(fmdl, imgI_gt, imgr, 'IsoFraction', iso_frac, 'ShowReference', show_ref, 'Visible', 'off', 'SavePath', f3d);
     close(fig1);
 end
 
@@ -169,9 +174,11 @@ for s = 1:3
     end
     Vs = F_sig(Xg_xz, yv * ones(size(Xg_xz)), Zg_xz); Vs(~in_dom) = NaN;
     subplot(2, 3, s);
-    imagesc(gx, gz, Vs); set(gca, 'YDir', 'normal');
-    colormap(gca, 'turbo'); caxis([max(0.0, bkg_sig*0.2), bkg_sig*1.4]);
-    cb = colorbar; cb.Label.String = '\sigma (S/m)';
+    [Vs_p, clim_s, tk_s, tl_s, cb_lbl_s] = map_sigma_colorscale(Vs, abs_sig, bkg_sig, use_log);
+    imagesc(gx, gz, Vs_p); set(gca, 'YDir', 'normal');
+    colormap(gca, 'turbo'); caxis(clim_s);
+    cb = colorbar; cb.Label.String = cb_lbl_s;
+    if ~isempty(tk_s); cb.Ticks = tk_s; cb.TickLabels = tl_s; end
     axis equal tight; xlim(x_lim_xz); ylim(z_lim_xz);
     title(sprintf('\\sigma (S/m) | Coronal Y = %+.1f cm', yv), 'FontWeight', 'bold');
     xlabel('X (cm)'); ylabel('Z (cm)');
@@ -217,9 +224,11 @@ Ve_m = F_eps(X_xy, Y_xy, z_mid * ones(size(X_xy))); Ve_m(~in_mid) = NaN;
 
 fig4 = figure('Position', [80, 80, 1150, 480], 'Color', 'w', 'Visible', 'off');
 subplot(1, 2, 1);
-imagesc(gxx, gyy, Vs_m); set(gca, 'YDir', 'normal');
-colormap(gca, 'turbo'); caxis([max(0.0, bkg_sig*0.2), bkg_sig*1.4]);
-cb = colorbar; cb.Label.String = '\sigma (S/m)';
+[Vs_mp, clim_sm, tk_sm, tl_sm, cb_lbl_sm] = map_sigma_colorscale(Vs_m, abs_sig, bkg_sig, use_log);
+imagesc(gxx, gyy, Vs_mp); set(gca, 'YDir', 'normal');
+colormap(gca, 'turbo'); caxis(clim_sm);
+cb = colorbar; cb.Label.String = cb_lbl_sm;
+if ~isempty(tk_sm); cb.Ticks = tk_sm; cb.TickLabels = tl_sm; end
 axis equal tight; title(sprintf('\\sigma (S/m) at Z = %.1f cm', z_mid), 'FontWeight', 'bold');
 xlabel('X (cm)'); ylabel('Y (cm)');
 
@@ -261,12 +270,16 @@ for k = 1:5
 
     Vsz = F_sig(X_xy, Y_xy, zv * ones(size(X_xy))); Vsz(~in_z) = NaN;
     subplot(2, 5, k);
-    imagesc(gxx, gyy, Vsz); set(gca, 'YDir', 'normal');
-    colormap(gca, 'turbo'); caxis([max(0.0, bkg_sig*0.2), bkg_sig*1.4]);
+    [Vsz_p, clim_sz, tk_sz, tl_sz, cb_lbl_sz] = map_sigma_colorscale(Vsz, abs_sig, bkg_sig, use_log);
+    imagesc(gxx, gyy, Vsz_p); set(gca, 'YDir', 'normal');
+    colormap(gca, 'turbo'); caxis(clim_sz);
     axis equal tight; xlim(xy_lim_x); ylim(xy_lim_y);
     title(sprintf('\\sigma | z=%.2f cm', zv), 'FontWeight', 'bold', 'FontSize', 10);
     if k == 1; ylabel('Y (cm)'); end
-    if k == 5; colorbar; end
+    if k == 5
+        cb5 = colorbar; cb5.Label.String = cb_lbl_sz;
+        if ~isempty(tk_sz); cb5.Ticks = tk_sz; cb5.TickLabels = tl_sz; end
+    end
 
     Vez = F_eps(X_xy, Y_xy, zv * ones(size(X_xy))); Vez(~in_z) = NaN;
     subplot(2, 5, k + 5);
@@ -307,13 +320,13 @@ if has_per_freq
         if is_tank
             f3d_k = fullfile(out_dir, sprintf('%s_3d_sigma_%s.png', prefix, f_tag));
             fig_3dk = visualize_3d_ball(fmdl, imgI_gt, imgr_k, 'BkgSigma', bkg_sig, ...
-                'ShowReference', show_ref, ...
+                'IsoFraction', iso_frac, 'ShowReference', show_ref, 'LogColorScale', use_log, ...
                 'QuantityLabel', sprintf('Conductivity \\Delta\\sigma (%s)', f_lbl), ...
                 'Visible', 'off', 'SavePath', f3d_k);
             close(fig_3dk);
         else
             f3d_k = fullfile(out_dir, sprintf('%s_3d_bones_%s.png', prefix, f_tag));
-            fig_3dk = visualize_3d_bones(fmdl, imgI_gt, imgr_k, 'Visible', 'off', 'SavePath', f3d_k);
+            fig_3dk = visualize_3d_bones(fmdl, imgI_gt, imgr_k, 'IsoFraction', iso_frac, 'ShowReference', show_ref, 'Visible', 'off', 'SavePath', f3d_k);
             close(fig_3dk);
         end
 
@@ -330,9 +343,11 @@ if has_per_freq
             Vs_k = F_sig_k(Xg_xz, yv * ones(size(Xg_xz)), Zg_xz);
             Vs_k(~in_dom) = NaN;
             subplot(2, 3, s);
-            imagesc(gx, gz, Vs_k); set(gca, 'YDir', 'normal');
-            colormap(gca, 'turbo'); caxis([max(0.0, bkg_sig*0.2), bkg_sig*1.4]);
-            cb_k = colorbar; cb_k.Label.String = '\sigma (S/m)';
+            [Vs_kp, clim_sk, tk_sk, tl_sk, cb_lbl_sk] = map_sigma_colorscale(Vs_k, abs_sig_k, bkg_sig, use_log);
+            imagesc(gx, gz, Vs_kp); set(gca, 'YDir', 'normal');
+            colormap(gca, 'turbo'); caxis(clim_sk);
+            cb_k = colorbar; cb_k.Label.String = cb_lbl_sk;
+            if ~isempty(tk_sk); cb_k.Ticks = tk_sk; cb_k.TickLabels = tl_sk; end
             axis equal tight; xlim(x_lim_xz); ylim(z_lim_xz);
             title(sprintf('\\sigma (%s) | Coronal Y = %+.1f cm', f_lbl, yv), 'FontWeight', 'bold');
             xlabel('X (cm)'); ylabel('Z (cm)');
@@ -349,9 +364,11 @@ if has_per_freq
             Vsz_k = F_sig_k(X_xy, Y_xy, zv * ones(size(X_xy)));
             Vsz_k(~in_z) = NaN;
             subplot(2, 3, s + 3);
-            imagesc(gxx, gyy, Vsz_k); set(gca, 'YDir', 'normal');
-            colormap(gca, 'turbo'); caxis([max(0.0, bkg_sig*0.2), bkg_sig*1.4]);
-            cb_z = colorbar; cb_z.Label.String = '\sigma (S/m)';
+            [Vsz_kp, clim_zk, tk_zk, tl_zk, cb_lbl_zk] = map_sigma_colorscale(Vsz_k, abs_sig_k, bkg_sig, use_log);
+            imagesc(gxx, gyy, Vsz_kp); set(gca, 'YDir', 'normal');
+            colormap(gca, 'turbo'); caxis(clim_zk);
+            cb_z = colorbar; cb_z.Label.String = cb_lbl_zk;
+            if ~isempty(tk_zk); cb_z.Ticks = tk_zk; cb_z.TickLabels = tl_zk; end
             axis equal tight; xlim(xy_lim_x); ylim(xy_lim_y);
             title(sprintf('\\sigma (%s) | Axial Z = %.2f cm', f_lbl, zv), 'FontWeight', 'bold');
             xlabel('X (cm)'); ylabel('Y (cm)');
@@ -362,5 +379,60 @@ if has_per_freq
         close(fig_sk);
         fprintf('Saved per-frequency conductivity figures (%s): %s, %s\n', f_lbl, f3d_k, f_sl_k);
     end
+end
+end
+
+%% ========================================================================
+function [V_out, clim_out, ticks_out, tick_lbls, cb_lbl] = map_sigma_colorscale(V, abs_sig_ref, bkg_sig, use_log)
+% MAP_SIGMA_COLORSCALE Linear fixed-window or dynamic log/symlog scaling using actual [min, max].
+if ~use_log
+    V_out = V;
+    clim_out = [max(0.0, bkg_sig * 0.2), bkg_sig * 1.4];
+    ticks_out = [];
+    tick_lbls = {};
+    cb_lbl = '\sigma (S/m)';
+    return;
+end
+
+vals = double(abs_sig_ref(isfinite(abs_sig_ref)));
+if isempty(vals)
+    V_out = V;
+    clim_out = [0, 1];
+    ticks_out = [];
+    tick_lbls = {};
+    cb_lbl = '\sigma (S/m) [log]';
+    return;
+end
+
+vmin = min(vals);
+vmax = max(vals);
+if vmax <= vmin
+    vmax = vmin + max(1e-6, abs(vmin) * 0.1);
+end
+
+if vmin > 0
+    % Pure log10 scale spanning actual [vmin, vmax]
+    V_out = nan(size(V));
+    ok = isfinite(V) & (V > 0);
+    V_out(ok) = log10(V(ok));
+    c_lo = log10(vmin);
+    c_hi = log10(vmax);
+    clim_out = [c_lo, c_hi];
+    ticks_out = linspace(c_lo, c_hi, 6);
+    tick_lbls = arrayfun(@(t) sprintf('%.3g', 10.^t), ticks_out, 'UniformOutput', false);
+    cb_lbl = '\sigma (S/m) [log scale]';
+else
+    % Signed-log (symlog) scale spanning actual [vmin, vmax] when negative values exist
+    lin_s = max(1e-3, 0.1 * max(abs(bkg_sig), 1e-3));
+    symlog_fn = @(x) sign(x) .* log10(1 + abs(x) ./ lin_s);
+    V_out = symlog_fn(V);
+    c_lo = symlog_fn(vmin);
+    c_hi = symlog_fn(vmax);
+    if c_hi <= c_lo; c_hi = c_lo + 1e-6; end
+    clim_out = [c_lo, c_hi];
+    ticks_out = linspace(c_lo, c_hi, 7);
+    inv_vals = sign(ticks_out) .* lin_s .* (10.^abs(ticks_out) - 1);
+    tick_lbls = arrayfun(@(v) sprintf('%.3g', v), inv_vals, 'UniformOutput', false);
+    cb_lbl = '\sigma (S/m) [signed log]';
 end
 end

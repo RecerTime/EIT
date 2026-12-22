@@ -5,7 +5,7 @@ Analog Discovery device has been opened
 Analog Discovery device has been reset
 Analog Discovery status (single): fs=500000.00 Hz, samples=16384, buffer=16384, coherent_freqs=[473.02, 1022.34, 4974.37, 9979.25]
 Wavegen configured (stepped funcSine, cold switch): amp=0.6 V, offset=0.0 V, n_averages=2
-Loaded control CSV (2176 measurements): C:/Users/PingW/OneDrive/Documents/EIT/Forearm_Reconstruction/patterns/pattern_c2_comb_inring_diag_renumbered.csv
+Loaded control CSV (2176 measurements): C:/Users/PingW/OneDrive/Documents/EIT/ForearmReconstruction/patterns/pattern_c2_comb_inring_diag_renumbered.csv
 [1/2176 (0%)] Stim 1/112 (Inj+ 25, Inj- 26) | Pair 1/13 (Meas+ 27, Meas- 28)
 [2/2176 (0%)] Stim 1/112 (Inj+ 25, Inj- 26) | Pair 2/13 (Meas+ 28, Meas- 29)
 [3/2176 (0%)] Stim 1/112 (Inj+ 25, Inj- 26) | Pair 3/13 (Meas+ 29, Meas- 30)

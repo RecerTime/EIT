@@ -14,14 +14,16 @@ function fig = visualize_3d_bones(fmdl, imgI, imgr, varargin)
 
 p = inputParser;
 addRequired(p, 'fmdl', @isstruct);
-addRequired(p, 'imgI', @isstruct);
+addRequired(p, 'imgI', @(x) isempty(x) || isstruct(x));
 addRequired(p, 'imgr', @isstruct);
 addParameter(p, 'IsoFraction', 0.3, @isnumeric);
+addParameter(p, 'ShowReference', true, @(x) islogical(x) || isnumeric(x));
 addParameter(p, 'Visible', 'on', @(x) ischar(x) || isstring(x));
 addParameter(p, 'SavePath', '', @(x) ischar(x) || isstring(x));
 parse(p, fmdl, imgI, imgr, varargin{:});
 
-iso_frac = p.Results.IsoFraction;
+iso_frac  = p.Results.IsoFraction;
+show_ref  = logical(p.Results.ShowReference) && ~isempty(imgI) && isfield(imgI, 'elem_data');
 vis_state = char(p.Results.Visible);
 save_path = char(p.Results.SavePath);
 
@@ -30,8 +32,12 @@ elems = fmdl.elems;
 bdry  = fmdl.boundary;
 centroids = (nodes(elems(:,1),:) + nodes(elems(:,2),:) + nodes(elems(:,3),:) + nodes(elems(:,4),:)) / 4;
 
-% True bone mask from imgI
-gt_bone_mask = (imgI.elem_data < 0.060);
+% True bone mask from imgI (only when ShowReference is enabled)
+if show_ref
+    gt_bone_mask = (imgI.elem_data < 0.060);
+else
+    gt_bone_mask = false(size(elems, 1), 1);
+end
 
 % 3D Interpolation grid
 nx = 55; ny = 45; nz = 60;
@@ -46,11 +52,15 @@ B_z = 4.25 + (Z./20.0)*(2.25 - 4.25);
 in_arm_grid = (X./A_z).^2 + (Y./B_z).^2 <= 1.0;
 
 % Interpolate GT anomaly and Reconstructed anomaly
-F_gt = scatteredInterpolant(centroids(:,1), centroids(:,2), centroids(:,3), ...
-    double(imgI.elem_data), 'linear', 'nearest');
-V_gt = F_gt(X, Y, Z);
-V_gt_anom = 0.120 - V_gt;
-V_gt_anom(~in_arm_grid | V_gt_anom < 0) = 0;
+if show_ref
+    F_gt = scatteredInterpolant(centroids(:,1), centroids(:,2), centroids(:,3), ...
+        double(imgI.elem_data), 'linear', 'nearest');
+    V_gt = F_gt(X, Y, Z);
+    V_gt_anom = 0.120 - V_gt;
+    V_gt_anom(~in_arm_grid | V_gt_anom < 0) = 0;
+else
+    V_gt_anom = [];
+end
 
 F_recon = scatteredInterpolant(centroids(:,1), centroids(:,2), centroids(:,3), ...
     double(imgr.elem_data), 'linear', 'nearest');
@@ -112,11 +122,13 @@ patch('Faces', bdry, 'Vertices', nodes, ...
     'Parent', ax1, 'DisplayName', 'Forearm Skin Envelope');
 
 % True bone 3D isosurface (Amber)
-p_gt1 = patch(isosurface(X, Y, Z, V_gt_anom, 0.05), ...
-    'FaceColor', [0.95, 0.60, 0.15], 'FaceAlpha', 0.35, ...
-    'EdgeColor', [0.8, 0.45, 0.1], 'EdgeAlpha', 0.4, ...
-    'Parent', ax1, 'DisplayName', 'True Bones (Ground Truth)');
-isonormals(X, Y, Z, V_gt_anom, p_gt1);
+if show_ref
+    p_gt1 = patch(isosurface(X, Y, Z, V_gt_anom, 0.05), ...
+        'FaceColor', [0.95, 0.60, 0.15], 'FaceAlpha', 0.35, ...
+        'EdgeColor', [0.8, 0.45, 0.1], 'EdgeAlpha', 0.4, ...
+        'Parent', ax1, 'DisplayName', 'True Bones (Ground Truth)');
+    isonormals(X, Y, Z, V_gt_anom, p_gt1);
+end
 
 % Reconstructed 3D bone isosurface (Blue)
 p_iso1 = patch(isosurface(X, Y, Z, V_anom, isoval), ...
@@ -151,9 +163,14 @@ xlim(ax1, [-6.0, 6.0]); ylim(ax1, [-5.0, 5.0]); zlim(ax1, [0, 20]);
 xlabel(ax1, 'X (cm) [Lateral - Medial]', 'FontWeight', 'bold');
 ylabel(ax1, 'Y (cm) [Anterior - Posterior]', 'FontWeight', 'bold');
 zlabel(ax1, 'Z (cm) [Longitudinal]', 'FontWeight', 'bold');
-title(ax1, {'3D Volumetric Isosurfaces of Reconstructed Bones', ...
-           'Overlay of True Anatomy (Amber) vs EIT Reconstruction (Blue)'}, ...
-      'FontSize', 12, 'FontWeight', 'bold');
+if show_ref
+    title(ax1, {'3D Volumetric Isosurfaces of Reconstructed Bones', ...
+               'Overlay of True Anatomy (Amber) vs EIT Reconstruction (Blue)'}, ...
+          'FontSize', 12, 'FontWeight', 'bold');
+else
+    title(ax1, '3D Volumetric Isosurfaces of Reconstructed Bones', ...
+          'FontSize', 12, 'FontWeight', 'bold');
+end
 view(ax1, [-36, 24]);
 camlight(ax1, 'headlight');
 lighting(ax1, 'gouraud');
@@ -169,9 +186,11 @@ patch('Faces', bdry, 'Vertices', nodes, ...
     'FaceColor', [0.90, 0.92, 0.96], 'FaceAlpha', 0.12, ...
     'EdgeColor', [0.6, 0.65, 0.75], 'EdgeAlpha', 0.08, 'Parent', ax2);
 
-p_gt2 = patch(isosurface(X, Y, Z, V_gt_anom, 0.05), ...
-    'FaceColor', [0.95, 0.60, 0.15], 'FaceAlpha', 0.35, 'EdgeColor', 'none', 'Parent', ax2);
-isonormals(X, Y, Z, V_gt_anom, p_gt2);
+if show_ref
+    p_gt2 = patch(isosurface(X, Y, Z, V_gt_anom, 0.05), ...
+        'FaceColor', [0.95, 0.60, 0.15], 'FaceAlpha', 0.35, 'EdgeColor', 'none', 'Parent', ax2);
+    isonormals(X, Y, Z, V_gt_anom, p_gt2);
+end
 
 p_iso2 = patch(isosurface(X, Y, Z, V_anom, isoval), ...
     'FaceColor', [0.20, 0.60, 0.92], 'FaceAlpha', 0.70, ...
@@ -204,15 +223,16 @@ th_full = linspace(0, 2*pi, 100);
 plot(ax3, 4.0*cos(th_full), 3.25*sin(th_full), 'k-', 'LineWidth', 1.3, 'DisplayName', 'Forearm Boundary (z=10 cm)');
 
 % Ground truth bone elements projection
-gt_xy = centroids(gt_bone_mask, :);
-if ~isempty(gt_xy)
-    scatter(ax3, gt_xy(:,1), gt_xy(:,2), 16, [0.9 0.5 0.1], 'filled', ...
-            'MarkerFaceAlpha', 0.35, 'DisplayName', 'True Bone Elements');
+if show_ref
+    gt_xy = centroids(gt_bone_mask, :);
+    if ~isempty(gt_xy)
+        scatter(ax3, gt_xy(:,1), gt_xy(:,2), 16, [0.9 0.5 0.1], 'filled', ...
+                'MarkerFaceAlpha', 0.35, 'DisplayName', 'True Bone Elements');
+    end
+    % True centroids
+    scatter(ax3, c_ulna_gt(1), c_ulna_gt(2), 85, [0.8 0.3 0], 'p', 'filled', 'DisplayName', 'True Centroids');
+    scatter(ax3, c_rad_gt(1),  c_rad_gt(2),  85, [0.8 0.3 0], 'p', 'filled', 'HandleVisibility', 'off');
 end
-
-% True centroids
-scatter(ax3, c_ulna_gt(1), c_ulna_gt(2), 85, [0.8 0.3 0], 'p', 'filled', 'DisplayName', 'True Centroids');
-scatter(ax3, c_rad_gt(1),  c_rad_gt(2),  85, [0.8 0.3 0], 'p', 'filled', 'HandleVisibility', 'off');
 
 % Reconstructed bone elements projection on X-Y
 rec_xy = centroids(rec_bone_mask, :);
@@ -232,11 +252,13 @@ if ~isnan(c_rad_rec(1))
 end
 
 % Draw error vectors connecting True and Recon centroids
-if ~isnan(c_ulna_rec(1))
-    plot(ax3, [c_ulna_gt(1), c_ulna_rec(1)], [c_ulna_gt(2), c_ulna_rec(2)], 'r-', 'LineWidth', 1.5, 'HandleVisibility', 'off');
-end
-if ~isnan(c_rad_rec(1))
-    plot(ax3, [c_rad_gt(1), c_rad_rec(1)], [c_rad_gt(2), c_rad_rec(2)], 'r-', 'LineWidth', 1.5, 'HandleVisibility', 'off');
+if show_ref
+    if ~isnan(c_ulna_rec(1))
+        plot(ax3, [c_ulna_gt(1), c_ulna_rec(1)], [c_ulna_gt(2), c_ulna_rec(2)], 'r-', 'LineWidth', 1.5, 'HandleVisibility', 'off');
+    end
+    if ~isnan(c_rad_rec(1))
+        plot(ax3, [c_rad_gt(1), c_rad_rec(1)], [c_rad_gt(2), c_rad_rec(2)], 'r-', 'LineWidth', 1.5, 'HandleVisibility', 'off');
+    end
 end
 
 grid(ax3, 'on'); box(ax3, 'on'); axis(ax3, 'equal');
@@ -247,16 +269,25 @@ title(ax3, 'Transverse View & Localization Alignment', 'FontSize', 11, 'FontWeig
 legend(ax3, 'Location', 'northeast', 'FontSize', 8);
 
 % Add quantitative metrics box
-metrics_text = {
-    sprintf('\\bf 3D Localization & Quality Metrics: \\rm')
-    sprintf('  \\bullet 3D Volumetric Dice: \\bf%.3f\\rm', dice_3d)
-    sprintf('  \\bullet Ulna Localization Error: \\bf%.1f mm\\rm', err_ulna)
-    sprintf('  \\bullet Radius Localization Error: \\bf%.1f mm\\rm', err_rad)
-    sprintf('  \\bullet True Ulna Center: [%+.2f, %+.2f] cm', c_ulna_gt(1), c_ulna_gt(2))
-    sprintf('  \\bullet Recon Ulna Center: [%+.2f, %+.2f] cm', c_ulna_rec(1), c_ulna_rec(2))
-    sprintf('  \\bullet True Radius Center: [%+.2f, %+.2f] cm', c_rad_gt(1), c_rad_gt(2))
-    sprintf('  \\bullet Recon Radius Center: [%+.2f, %+.2f] cm', c_rad_rec(1), c_rad_rec(2))
-};
+if show_ref
+    metrics_text = {
+        sprintf('\\bf 3D Localization & Quality Metrics: \\rm')
+        sprintf('  \\bullet 3D Volumetric Dice: \\bf%.3f\\rm', dice_3d)
+        sprintf('  \\bullet Ulna Localization Error: \\bf%.1f mm\\rm', err_ulna)
+        sprintf('  \\bullet Radius Localization Error: \\bf%.1f mm\\rm', err_rad)
+        sprintf('  \\bullet True Ulna Center: [%+.2f, %+.2f] cm', c_ulna_gt(1), c_ulna_gt(2))
+        sprintf('  \\bullet Recon Ulna Center: [%+.2f, %+.2f] cm', c_ulna_rec(1), c_ulna_rec(2))
+        sprintf('  \\bullet True Radius Center: [%+.2f, %+.2f] cm', c_rad_gt(1), c_rad_gt(2))
+        sprintf('  \\bullet Recon Radius Center: [%+.2f, %+.2f] cm', c_rad_rec(1), c_rad_rec(2))
+    };
+else
+    metrics_text = {
+        sprintf('\\bf 3D Reconstruction Summary: \\rm')
+        sprintf('  \\bullet Recon Ulna Center:   [%+.2f, %+.2f] cm', c_ulna_rec(1), c_ulna_rec(2))
+        sprintf('  \\bullet Recon Radius Center: [%+.2f, %+.2f] cm', c_rad_rec(1), c_rad_rec(2))
+        sprintf('  \\bullet Elements: %d (%.1f%%)', sum(rec_bone_mask), 100 * mean(rec_bone_mask))
+    };
+end
 text(ax3, -5.2, -3.2, metrics_text, 'FontSize', 8, ...
     'BackgroundColor', [0.97 0.98 1.0 0.9], 'EdgeColor', [0.4 0.5 0.8], 'LineWidth', 1.0);
 

@@ -16,6 +16,7 @@ class Control(QObject):
     measurement_boards = 2
     elec_per_board = 16
     use_stepper = True
+    home_pos = (999, 0)
 
     UIupdate = pyqtSignal(int, int, int, int, int, int, int, int, int, int, float)
     # count, motor1_pos, motor2_pos, inj_up, inj_down, meas_up, meas_down, percent, row, column, rms
@@ -44,8 +45,8 @@ class Control(QObject):
         self.ad = Qad()
         self.ad.sig_msg.connect(self.sig_log)
 
-        self.position_up   = [666, 666, 666, 333, 0]
-        self.position_down = [0, 666, 333, 333, 0]
+        self.position_up   = [666, 666, 666, 333]
+        self.position_down = [0, 666, 333, 333]
 
         if not self.csv_measuremet(csv_filepath):
             self.default_measuremet()
@@ -94,6 +95,42 @@ class Control(QObject):
         if self.base_measure_total > 0:
             self.measure_total = self.base_measure_total * len(self.position_up) if self.use_stepper else self.base_measure_total
         self.sig_log.emit(f"use_stepper set to {self.use_stepper}")
+
+    def _modbus_call_with_retry(self, func, *args, retries=2, delay_s=0.05, label="Modbus"):
+        last_exc = None
+        for attempt in range(retries + 1):
+            try:
+                return func(*args)
+            except Exception as e:
+                last_exc = e
+                if attempt < retries:
+                    self.sig_log.emit(f"Warning: {label} failed (attempt {attempt + 1}/{retries + 1}): {e}; retrying...")
+                    time.sleep(delay_s * (attempt + 1))
+        raise last_exc
+
+    def return_to_home(self, pos_up: Optional[int] = None, pos_down: Optional[int] = None):
+        if self.modbus.client is None:
+            self.sig_log.emit("Error: Serial port not connected")
+            return
+        try:
+            up = int(self.home_pos[0] if pos_up is None else pos_up)
+            down = int(self.home_pos[1] if pos_down is None else pos_down)
+            self.sig_log.emit(f"Moving rings to position (up={up}, down={down})")
+            self.modbus.motorSetPos(101, up, 25, down, 25)
+            t_deadline = time.perf_counter() + 60.0
+            while self.modbus.motorGetStatus(101) != 0xFFFF:
+                if time.perf_counter() > t_deadline:
+                    self.sig_log.emit(f"Warning: Move to ({up}, {down}) timed out after 60s.")
+                    return
+                time.sleep(0.1)
+            self.sig_log.emit(f"Rings reached position (up={up}, down={down})")
+        except Exception as e:
+            self.sig_log.emit(f"Move rings error: {e}\n{traceback.format_exc()}")
+
+    def _elec_to_board_pin(self, elec: int) -> tuple[int, int]:
+        if self.use_stepper:
+            return (elec - 1) // self.elec_per_board, (elec - 1) % self.elec_per_board
+        return (elec - 1) % self.measurement_boards, (elec - 1) // self.measurement_boards
 
     def set_measurement_boards(self, boards: int):
         self.measurement_boards = max(1, int(boards))
@@ -270,17 +307,15 @@ class Control(QObject):
                             timer.finish_row()
                             continue
 
-                        if self.use_stepper:
-                            with timer.stage("stepper"):
-                                self.modbus.motorSetPos(101, pos_up, 50, pos_down, 50)
-                                while self.modbus.motorGetStatus(101) != 0xFFFF:
-                                    time.sleep(0.1)
-
+                        src_board, src_pin = self._elec_to_board_pin(inj_src)
+                        pos_board, pos_pin = self._elec_to_board_pin(meas_pos)
+                        snk_board, snk_pin = self._elec_to_board_pin(inj_snk)
+                        neg_board, neg_pin = self._elec_to_board_pin(meas_neg)
                         connections = [
-                            ((inj_src - 1) % self.measurement_boards, (inj_src - 1) // self.measurement_boards, 1 - 1),
-                            ((meas_pos - 1) % self.measurement_boards, (meas_pos - 1) // self.measurement_boards, 7 - 1),
-                            ((inj_snk - 1) % self.measurement_boards, (inj_snk - 1) // self.measurement_boards, 3 - 1),
-                            ((meas_neg - 1) % self.measurement_boards, (meas_neg - 1) // self.measurement_boards, 5 - 1),
+                            (src_board, src_pin, 1 - 1),
+                            (pos_board, pos_pin, 7 - 1),
+                            (snk_board, snk_pin, 3 - 1),
+                            (neg_board, neg_pin, 5 - 1),
                         ]
                         desired_board_state: dict[int, list[tuple[int, int]]] = {}
                         for addr, x_pin, y_bus in connections:
@@ -302,12 +337,18 @@ class Control(QObject):
 
                         with timer.stage("modbus_reset"):
                             for addr in addrs_to_reset:
-                                self.modbus.CrossPointReset(addr)
+                                self._modbus_call_with_retry(
+                                    self.modbus.CrossPointReset, addr,
+                                    label=f"CrossPointReset(addr={addr})"
+                                )
 
                         with timer.stage("modbus_connect"):
                             for addr in addrs_to_connect:
                                 for x_pin, y_bus in desired_board_state[addr]:
-                                    self.modbus.CrossPointConnect(addr, x_pin, y_bus)
+                                    self._modbus_call_with_retry(
+                                        self.modbus.CrossPointConnect, addr, x_pin, y_bus,
+                                        label=f"CrossPointConnect(addr={addr}, x={x_pin}, y={y_bus})"
+                                    )
 
                         prev_board_state = {
                             addr: set(conns) for addr, conns in desired_board_state.items()
@@ -397,16 +438,8 @@ class Control(QObject):
                 self.logger.flush()
 
             if self.use_stepper:
-                home_pos = (999, 0)
-                if last_motor_pos != home_pos:
-                    self.sig_log.emit(f"Returning rings to park position (up={home_pos[0]}, down={home_pos[1]})")
-                    self.modbus.motorSetPos(101, home_pos[0], 25, home_pos[1], 25)
-                    t_deadline = time.perf_counter() + 60.0
-                    while self.modbus.motorGetStatus(101) != 0xFFFF:
-                        if time.perf_counter() > t_deadline:
-                            self.sig_log.emit("Warning: Post-scan motor return timed out after 60s.")
-                            break
-                        time.sleep(0.1)
+                if last_motor_pos != self.home_pos:
+                    self.return_to_home()
         except Exception as e:
             self.sig_log.emit(f"Measurement error: {e}\n{traceback.format_exc()}")
         finally:

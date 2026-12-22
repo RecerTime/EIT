@@ -1,0 +1,19 @@
+Set log path to "C:/Users/PingW/OneDrive/Documents/EIT/MeasurementData/balltest/Empty"
+Sample rate set to 250000.00 Hz (65.54 ms/frame), coherent_freqs=[45.78, 4974.37, 9979.25]
+Analog Discovery SDK ver:b'3.23.4'
+Analog Discovery device has been opened
+Analog Discovery device has been reset
+Analog Discovery status (single): fs=250000.00 Hz, samples=16384, buffer=16384, coherent_freqs=[45.78, 4974.37, 9979.25]
+Wavegen configured (stepped funcSine, cold switch): amp=0.6 V, offset=0.0 V, n_averages=1
+Sample rate set to 275000.00 Hz (59.58 ms/frame), coherent_freqs=[50.35, 4968.26, 9986.88]
+Sample rate set to 300000.00 Hz (54.61 ms/frame), coherent_freqs=[36.62, 4980.47, 9979.25]
+Sample rate set to 325000.00 Hz (50.41 ms/frame), coherent_freqs=[39.67, 4978.94, 9977.72]
+Sample rate set to 350000.00 Hz (46.81 ms/frame), coherent_freqs=[42.72, 4977.42, 9976.2]
+Sample rate set to 375000.00 Hz (43.69 ms/frame), coherent_freqs=[45.78, 4966.74, 9979.25]
+Sample rate set to 400000.00 Hz (40.96 ms/frame), coherent_freqs=[48.83, 4980.47, 9985.35]
+Sample rate set to 425000.00 Hz (38.55 ms/frame), coherent_freqs=[51.88, 4980.47, 9986.88]
+Sample rate set to 450000.00 Hz (36.41 ms/frame), coherent_freqs=[54.93, 4971.31, 9970.09]
+Sample rate set to 475000.00 Hz (34.49 ms/frame), coherent_freqs=[57.98, 4986.57, 9973.14]
+Sample rate set to 500000.00 Hz (32.77 ms/frame), coherent_freqs=[61.04, 4974.37, 9979.25]
+Electrode limits DISABLED: Ref max=0.1600 V, RMS min=Off, RMS max=Off
+Moving rings to position (up=999, down=0)

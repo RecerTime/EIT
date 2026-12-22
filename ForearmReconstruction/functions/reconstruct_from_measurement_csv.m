@@ -52,8 +52,8 @@ addParameter(p, 'PositivityWeight', 12.0, @isnumeric);
 addParameter(p, 'UseHuber', false, @islogical);
 addParameter(p, 'UseFdSoftPrior', false, @islogical);
 addParameter(p, 'ReconstructPermittivity', false, @islogical);
-addParameter(p, 'BackgroundEpsR', 80.0, @isnumeric);
-addParameter(p, 'PermittivityFreqHz', [], @isnumeric);
+addParameter(p, 'CausalMinSigmaRatio', 0.02, @isnumeric);
+addParameter(p, 'BregmanIterations', 2, @isnumeric);
 parse(p, vh_csv_path, vi_csv_path, varargin{:});
 
 opts = p.Results;
@@ -125,22 +125,32 @@ end
 
 % 6. Polarity alignment & amplitude / electrode-impedance gain calibration
 if opts.CalibrateGain
-    pol_i = sign(vi_raw(mask)' * vh_ref(mask));
-    if pol_i == 0; pol_i = 1.0; end
-    vi_raw = pol_i * vi_raw;
     if ~is_single_meas
         pol_h = sign(vh_raw(mask)' * vh_ref(mask));
         if pol_h == 0; pol_h = 1.0; end
         vh_raw = pol_h * vh_raw;
+        vi_raw = pol_h * vi_raw;
+    else
+        pol_i = sign(vi_raw(mask)' * vh_ref(mask));
+        if pol_i == 0; pol_i = 1.0; end
+        vi_raw = pol_i * vi_raw;
     end
 end
-[vi_cal, gain_i, lg_params_i] = calibrate_real_voltages(vi_raw, vh_ref, elecs, mask, n_elecs, opts);
 if ~is_single_meas
     [vh_cal, gain_h, lg_params_h] = calibrate_real_voltages(vh_raw, vh_ref, elecs, mask, n_elecs, opts);
+    if strcmpi(opts.GainCalibration, 'loggain64') && ~isempty(lg_params_h)
+        g = lg_params_h.g;
+        cl = lg_params_h.c0 + g(elecs(:,1)) + g(elecs(:,2)) + g(elecs(:,3)) + g(elecs(:,4));
+        vi_cal = (vi_raw ./ exp(cl)) / gain_h;
+    else
+        vi_cal = vi_raw / gain_h;
+    end
+    gain_i    = gain_h;
     v_eff     = vh_ref + (vi_cal - vh_cal);
     gain      = gain_h;
     lg_params = lg_params_h;
 else
+    [vi_cal, gain_i, lg_params_i] = calibrate_real_voltages(vi_raw, vh_ref, elecs, mask, n_elecs, opts);
     v_eff     = vi_cal;
     gain      = gain_i;
     lg_params = lg_params_i;
@@ -148,7 +158,8 @@ end
 
 % 7. Precompute homogeneous Jacobian & element geometry when needed
 recon_method = lower(char(opts.ReconMethod));
-need_geom = strcmp(recon_method, 'robust_tv_gn') || opts.ReconstructPermittivity || opts.UseFdSoftPrior;
+is_causal_bregman = any(strcmp(recon_method, {'causal_bregman', 'causal_softplus', 'causal_dual_gn'}));
+need_geom = strcmp(recon_method, 'robust_tv_gn') || is_causal_bregman || opts.ReconstructPermittivity || opts.UseFdSoftPrior;
 if need_geom
     [centroids, vols, d_bdry, d_elec] = compute_mesh_geometry(fmdl);
 end
@@ -171,17 +182,23 @@ if opts.ReconstructPermittivity
             mask, d_bdry, d_elec, sigma_bkg, opts);
     elseif isfield(vi_data, 'freqs') && isfield(vi_data, 'ref') && ...
             isfield(vi_data, 'phase_diff') && any(vi_data.ref(:) > 0)
-        eps_out = reconstruct_deskewed_permittivity(vi_data, vh_ref, J_hom, fmdl, elecs, mask, d_bdry, d_elec, n_elecs);
+        eps_out = reconstruct_deskewed_permittivity(vi_data, vh_ref, J_hom, fmdl, elecs, mask, d_bdry, d_elec, n_elecs, opts);
     end
 end
 
-% 9. Conductivity reconstruction ('robust_tv_gn' vs default 'fast_dual')
+% 9. Conductivity reconstruction ('causal_bregman', 'robust_tv_gn', or 'fast_dual')
 n_iter = max(1, round(opts.AbsoluteIterations));
 if strcmp(recon_method, 'robust_tv_gn')
     [imgr, gn_hist] = solve_robust_tv_gn(fmdl, img_bkg, vh_ref, J_hom, v_eff, mask, ...
         centroids, vols, d_bdry, sigma_bkg, n_iter, fd_support, opts);
     stats = struct('t_total', toc(t_start), 'nl_corr', gn_hist.fwd_corr(end), ...
         'nl_rel_res', gn_hist.fwd_rel_res(end), 'gn_history', gn_hist);
+elseif is_causal_bregman
+    [imgr, stats] = solve_causal_bregman_softplus(fmdl, img_bkg, vh_ref, J_hom, v_eff, mask, ...
+        centroids, d_bdry, sigma_bkg, n_iter, opts);
+    stats.nl_corr = stats.fwd_corr;
+    stats.nl_rel_res = stats.fwd_rel_res;
+    stats.t_total = toc(t_start);
 else
     [imgr, stats] = solve_fast_dual_iter(fmdl, img_bkg, vh_ref, J_hom, v_eff, mask, ...
         sigma_bkg, n_iter, solver_opts);
@@ -206,25 +223,67 @@ if ~opts.MultiFreqHFAvg && isfield(vi_data, 'freqs') && ~isempty(vi_data.freqs)
             per_freq(fk).freq_hz       = double(vi_data.freqs(fk));
             per_freq(fk).elem_data     = imgr.elem_data;
             per_freq(fk).abs_elem_data = imgr.abs_elem_data;
-            per_freq(fk).vh_meas       = vh_ref(mask);
+            if ~is_single_meas
+                per_freq(fk).vh_meas   = vh_cal(mask);
+            else
+                per_freq(fk).vh_meas   = vh_ref(mask);
+            end
             per_freq(fk).vi_meas       = vi_cal(mask);
             per_freq(fk).gain          = gain;
         else
             vi_rk = extract_single_freq_signal(vi_data, fk, opts.ValueType);
             [mk, ~] = detect_and_prune_channels(vi_rk, vi_rk, vi_data, vh_ref, elecs, n_elecs, opts);
-            [vi_ck, gk, ~] = calibrate_real_voltages(vi_rk, vh_ref, elecs, mk, n_elecs, opts);
-            if strcmp(recon_method, 'robust_tv_gn')
-                [imgr_k, ~] = solve_robust_tv_gn(fmdl, img_bkg, vh_ref, J_hom, vi_ck, mk, ...
-                    centroids, vols, d_bdry, sigma_bkg, n_iter, fd_support, opts);
+            if ~is_single_meas
+                if isfield(vh_data, 'freqs') && ~isempty(vh_data.freqs)
+                    [~, fk_h] = min(abs(double(vh_data.freqs) - double(vi_data.freqs(fk))));
+                else
+                    fk_h = min(fk, size(vh_data.amp, 2));
+                end
+                fk_h = min(max(1, fk_h), size(vh_data.amp, 2));
+                vh_rk = extract_single_freq_signal(vh_data, fk_h, opts.ValueType);
+                [mk_h, ~] = detect_and_prune_channels(vh_rk, vh_rk, vh_data, vh_ref, elecs, n_elecs, opts);
+                mk = mk & mk_h & isfinite(vh_rk);
+                if opts.CalibrateGain
+                    pol_hk = sign(vh_rk(mk)' * vh_ref(mk));
+                    if pol_hk == 0; pol_hk = 1.0; end
+                    vh_rk = pol_hk * vh_rk;
+                    vi_rk = pol_hk * vi_rk;
+                end
+                [vh_ck, gk, lg_hk] = calibrate_real_voltages(vh_rk, vh_ref, elecs, mk, n_elecs, opts);
+                if strcmpi(opts.GainCalibration, 'loggain64') && ~isempty(lg_hk)
+                    g_k = lg_hk.g;
+                    cl_k = lg_hk.c0 + g_k(elecs(:,1)) + g_k(elecs(:,2)) + g_k(elecs(:,3)) + g_k(elecs(:,4));
+                    vi_ck = (vi_rk ./ exp(cl_k)) / gk;
+                else
+                    vi_ck = vi_rk / gk;
+                end
+                v_eff_k = vh_ref + (vi_ck - vh_ck);
+                vh_meas_k = vh_ck(mk);
             else
-                [imgr_k, ~] = solve_fast_dual_iter(fmdl, img_bkg, vh_ref, J_hom, vi_ck, mk, ...
+                if opts.CalibrateGain
+                    pol_ik = sign(vi_rk(mk)' * vh_ref(mk));
+                    if pol_ik == 0; pol_ik = 1.0; end
+                    vi_rk = pol_ik * vi_rk;
+                end
+                [vi_ck, gk, ~] = calibrate_real_voltages(vi_rk, vh_ref, elecs, mk, n_elecs, opts);
+                v_eff_k = vi_ck;
+                vh_meas_k = vh_ref(mk);
+            end
+            if strcmp(recon_method, 'robust_tv_gn')
+                [imgr_k, ~] = solve_robust_tv_gn(fmdl, img_bkg, vh_ref, J_hom, v_eff_k, mk, ...
+                    centroids, vols, d_bdry, sigma_bkg, n_iter, fd_support, opts);
+            elseif is_causal_bregman
+                [imgr_k, ~] = solve_causal_bregman_softplus(fmdl, img_bkg, vh_ref, J_hom, v_eff_k, mk, ...
+                    centroids, d_bdry, sigma_bkg, n_iter, opts);
+            else
+                [imgr_k, ~] = solve_fast_dual_iter(fmdl, img_bkg, vh_ref, J_hom, v_eff_k, mk, ...
                     sigma_bkg, n_iter, solver_opts);
             end
             per_freq(fk).freq_idx      = fk;
             per_freq(fk).freq_hz       = double(vi_data.freqs(fk));
             per_freq(fk).elem_data     = imgr_k.elem_data;
             per_freq(fk).abs_elem_data = imgr_k.abs_elem_data;
-            per_freq(fk).vh_meas       = vh_ref(mk);
+            per_freq(fk).vh_meas       = vh_meas_k;
             per_freq(fk).vi_meas       = vi_ck(mk);
             per_freq(fk).gain          = gk;
         end
@@ -683,17 +742,33 @@ if strcmp(mode_cal, 'loggain64')
         g = th(2:end);
         cl = th(1) + g(elecs(:,1)) + g(elecs(:,2)) + g(elecs(:,3)) + g(elecs(:,4));
         v_tmp = v_raw ./ exp(cl);
-        gain = (v_tmp(mask)' * vh(mask)) / max(1e-30, vh(mask)' * vh(mask));
-        if abs(gain) < 1e-30; gain = 1.0; end
+        gain = fit_robust_scalar_gain(v_tmp, vh, mask);
         v_cal = v_tmp / gain;
         lg_params = struct('c0', th(1), 'g', g, 'post_gain', gain);
         return;
     end
 end
 
-gain = (v_raw(mask)' * vh(mask)) / max(1e-30, vh(mask)' * vh(mask));
-if abs(gain) < 1e-30; gain = 1.0; end
+gain = fit_robust_scalar_gain(v_raw, vh, mask);
 v_cal = v_raw / gain;
+end
+
+function gain = fit_robust_scalar_gain(v_vec, vh_ref, mask)
+% FIT_ROBUST_SCALAR_GAIN Estimate physical voltage gain on sign-consistent above-noise channels.
+% Prevents severe least-squares dot-product cancellation when close/stacked electrode pairs
+% exhibit opposite polarity between the idealized point/CEM mesh and real hardware.
+med_vh = max(1e-12, median(abs(vh_ref(mask))));
+sig_m  = mask & (abs(vh_ref) > 0.20 * med_vh) & isfinite(v_vec) & isfinite(vh_ref);
+agr_m  = sig_m & (sign(v_vec) == sign(vh_ref));
+n_dis  = sum(sig_m) - sum(agr_m);
+if (n_dis > 0) && (sum(agr_m) >= max(10, 0.50 * sum(sig_m)))
+    gain = median(v_vec(agr_m) ./ vh_ref(agr_m));
+else
+    gain = (v_vec(mask)' * vh_ref(mask)) / max(1e-30, vh_ref(mask)' * vh_ref(mask));
+end
+if ~isfinite(gain) || abs(gain) < 1e-30
+    gain = 1.0;
+end
 end
 
 function [centroids, vols, d_bdry, d_elec] = compute_mesh_geometry(fmdl)
@@ -750,32 +825,28 @@ end
 
 function eps_out = reconstruct_difference_permittivity(vh_data, vi_data, vh_ref, J_hom, fmdl, mask, d_bdry, d_elec, sigma_bkg, opts)
 % RECONSTRUCT_DIFFERENCE_PERMITTIVITY Per-channel reference phase de-rotation + complex dual permittivity solve.
-kf = size(vi_data.amp, 2);
-if isfield(vi_data, 'freqs') && ~isempty(vi_data.freqs)
-    if ~isempty(opts.PermittivityFreqHz)
-        [~, kf] = min(abs(vi_data.freqs - opts.PermittivityFreqHz));
-    elseif ~isempty(opts.FreqHz)
-        [~, kf] = min(abs(vi_data.freqs - opts.FreqHz));
-    elseif any(vi_data.freqs >= 2000)
-        kf = find(vi_data.freqs >= 2000, 1, 'last');
-    end
+kf_i = select_permittivity_freq_index(vi_data, opts);
+freq_hz = double(vi_data.freqs(kf_i));
+if isfield(vh_data, 'freqs') && ~isempty(vh_data.freqs)
+    [~, kf_h] = min(abs(double(vh_data.freqs) - freq_hz));
+else
+    kf_h = min(max(1, kf_i), size(vh_data.amp, 2));
 end
-kf = min(max(1, kf), size(vi_data.amp, 2));
-freq_hz = double(vi_data.freqs(kf));
+kf_h = min(max(1, kf_h), size(vh_data.amp, 2));
 
-if isfield(vh_data, 'ref') && ~isempty(vh_data.ref) && any(vh_data.ref(:, kf) > 0)
-    ref_h = max(1e-12, double(vh_data.ref(:, kf)));
+if isfield(vh_data, 'ref') && ~isempty(vh_data.ref) && any(vh_data.ref(:, kf_h) > 0)
+    ref_h = max(1e-12, double(vh_data.ref(:, kf_h)));
 else
     ref_h = 1.0;
 end
-if isfield(vi_data, 'ref') && ~isempty(vi_data.ref) && any(vi_data.ref(:, kf) > 0)
-    ref_i = max(1e-12, double(vi_data.ref(:, kf)));
+if isfield(vi_data, 'ref') && ~isempty(vi_data.ref) && any(vi_data.ref(:, kf_i) > 0)
+    ref_i = max(1e-12, double(vi_data.ref(:, kf_i)));
 else
     ref_i = 1.0;
 end
 
-vh_c = (double(vh_data.amp(:, kf)) ./ ref_h) .* exp(1i * deg2rad(double(vh_data.phase_diff(:, kf))));
-vi_c = (double(vi_data.amp(:, kf)) ./ ref_i) .* exp(1i * deg2rad(double(vi_data.phase_diff(:, kf))));
+vh_c = (double(vh_data.amp(:, kf_h)) ./ ref_h) .* exp(1i * deg2rad(double(vh_data.phase_diff(:, kf_h))));
+vi_c = (double(vi_data.amp(:, kf_i)) ./ ref_i) .* exp(1i * deg2rad(double(vi_data.phase_diff(:, kf_i))));
 
 pol_g = sign(real(vh_c(mask)' * vh_ref(mask)));
 if pol_g == 0; pol_g = 1.0; end
@@ -793,16 +864,16 @@ vh_derot = vh_c ./ u_rot;
 vi_derot = vi_c ./ u_rot;
 
 if opts.CalibrateGain
-    gc_h = (real(vh_derot(mask))' * vh_ref(mask)) / max(1e-30, vh_ref(mask)' * vh_ref(mask));
-    if abs(gc_h) < 1e-30; gc_h = 1.0; end
-    gc_i = (real(vi_derot(mask))' * vh_ref(mask)) / max(1e-30, vh_ref(mask)' * vh_ref(mask));
-    if abs(gc_i) < 1e-30; gc_i = 1.0; end
+    gc = fit_robust_scalar_gain(real(vh_c) * pol_g, vh_ref, mask);
+    if abs(gc) < 1e-30
+        gc = (real(vh_derot(mask))' * vh_ref(mask)) / max(1e-30, vh_ref(mask)' * vh_ref(mask));
+    end
+    if abs(gc) < 1e-30; gc = 1.0; end
 else
-    gc_h = 1.0;
-    gc_i = 1.0;
+    gc = 1.0;
 end
-vh_cal_c = vh_derot / gc_h;
-vi_cal_c = vi_derot / gc_i;
+vh_cal_c = vh_derot / gc;
+vi_cal_c = vi_derot / gc;
 
 sgn_vh = sign(vh_ref(mask)); sgn_vh(sgn_vh == 0) = 1.0;
 skew_after_deg = sqrt(mean(rad2deg(angle(vh_cal_c(mask) .* sgn_vh)).^2));
@@ -840,14 +911,6 @@ eps_out = struct('active', true, 'freq_hz', freq_hz, ...
     'delta_eps_r', imgr_eps.delta_eps_r, 'delta_eps', imgr_eps.delta_eps, ...
     'img_eps', imgr_eps.img_eps, 'skew_before_deg', skew_before_deg, ...
     'skew_after_deg', skew_after_deg);
-end
-
-function eps_out = reconstruct_deskewed_permittivity(vi_data, vh_ref, J_hom, fmdl, elecs, mask, d_bdry, d_elec, n_elecs)
-% RECONSTRUCT_DESKEWED_PERMITTIVITY Antisymmetric reciprocal phase de-skewing + quadrature permittivity.
-kf = size(vi_data.amp, 2);
-if isfield(vi_data, 'freqs') && any(vi_data.freqs >= 2000)
-    kf = find(vi_data.freqs >= 2000, 1, 'last');
-end
 end
 
 function [vh_data, vi_data] = align_difference_pair(vh_data, vi_data, n_elecs)
@@ -933,85 +996,17 @@ end
 v_mad_ref = v_re;
 end
 
-function eps_out = reconstruct_difference_permittivity(vh_data, vi_data, vh_ref, J_hom, fmdl, mask, d_bdry, d_elec, sigma_bkg, opts)
-% RECONSTRUCT_DIFFERENCE_PERMITTIVITY Per-channel reference phase de-rotation + complex dual permittivity solve.
-kf = select_permittivity_freq_index(vi_data, opts);
-freq_hz = double(vi_data.freqs(kf));
-
-if isfield(vh_data, 'ref') && ~isempty(vh_data.ref) && any(vh_data.ref(:, kf) > 0)
-    ref_h = max(1e-12, double(vh_data.ref(:, kf)));
-else
-    ref_h = 1.0;
+function v_sig = extract_single_freq_signal(mdata, fk, val_type)
+% EXTRACT_SINGLE_FREQ_SIGNAL Extract real voltage vector at frequency index fk matching ValueType.
+switch lower(char(val_type))
+    case 'norm_signed_amp'
+        v_sig = (double(mdata.amp(:, fk)) ./ max(1e-12, double(mdata.ref(:, fk)))) .* ...
+            cosd(double(mdata.phase_diff(:, fk)));
+    case {'amp', 'rms'}
+        v_sig = double(mdata.amp(:, fk));
+    otherwise
+        v_sig = double(mdata.amp(:, fk)) .* cosd(double(mdata.phase_diff(:, fk)));
 end
-if isfield(vi_data, 'ref') && ~isempty(vi_data.ref) && any(vi_data.ref(:, kf) > 0)
-    ref_i = max(1e-12, double(vi_data.ref(:, kf)));
-else
-    ref_i = 1.0;
-end
-
-vh_c = (double(vh_data.amp(:, kf)) ./ ref_h) .* exp(1i * deg2rad(double(vh_data.phase_diff(:, kf))));
-vi_c = (double(vi_data.amp(:, kf)) ./ ref_i) .* exp(1i * deg2rad(double(vi_data.phase_diff(:, kf))));
-
-pol_g = sign(real(vh_c(mask)' * vh_ref(mask)));
-if pol_g == 0; pol_g = 1.0; end
-sgn_ref = pol_g * sign(vh_ref);
-sgn_ref(sgn_ref == 0) = 1.0;
-
-skew_before_deg = sqrt(mean(rad2deg(angle(vh_c(mask) .* sgn_ref(mask))).^2));
-
-% De-rotate each channel by its measured homogeneous hardware phase transfer function e^{i*psi_m}
-u_rot = ones(size(vh_c));
-nz = abs(vh_c) > 1e-15;
-u_rot(nz) = (vh_c(nz) .* sgn_ref(nz)) ./ abs(vh_c(nz));
-
-vh_derot = vh_c ./ u_rot;
-vi_derot = vi_c ./ u_rot;
-
-if opts.CalibrateGain
-    gc = (real(vh_derot(mask))' * vh_ref(mask)) / max(1e-30, vh_ref(mask)' * vh_ref(mask));
-    if abs(gc) < 1e-30; gc = 1.0; end
-else
-    gc = 1.0;
-end
-vh_cal_c = vh_derot / gc;
-vi_cal_c = vi_derot / gc;
-
-sgn_vh = sign(vh_ref(mask)); sgn_vh(sgn_vh == 0) = 1.0;
-skew_after_deg = sqrt(mean(rad2deg(angle(vh_cal_c(mask) .* sgn_vh)).^2));
-
-eps0 = 8.854187817e-12;
-omega = 2 * pi * freq_hz;
-gamma_bkg = sigma_bkg + 1i * omega * eps0 * opts.BackgroundEpsR;
-c_scale = sigma_bkg / gamma_bkg;
-
-J_m = J_hom(mask, :);
-col_norms = max(sum(J_m.^2, 1)', 1e-14);
-if strcmpi(opts.Prior, 'noser')
-    d0_base = col_norms .^ opts.NoserExponent;
-else
-    d0_base = ones(size(J_m, 2), 1);
-end
-shell_w = 1.0 + 2.5 * exp(-(d_bdry / 0.45).^2) + 1.5 * exp(-(d_elec / 0.55).^2);
-d0_eps = d0_base .* shell_w;
-
-imgr_c0 = forearm_complex_fast_solver(vh_cal_c(mask), vi_cal_c(mask), J_m, fmdl, ...
-    struct('freq', freq_hz, 'hp', opts.Hyperparameter, 'noser_exponent', opts.NoserExponent, ...
-           'c_scale', c_scale, 'd0_cache', d0_eps));
-
-rf_im = abs(imag(vi_cal_c(mask) - vh_cal_c(mask)) - imag(c_scale * (J_m * imgr_c0.delta_gamma)));
-med_vh = max(1e-12, median(abs(vh_ref(mask))));
-sm = max(1e-6 * med_vh, 1.4826 * median(rf_im));
-w_huber = min(1.0, (2.0 * sm) ./ max(rf_im, 1e-15));
-w_huber = w_huber / max(1e-12, mean(w_huber));
-
-[imgr_eps, ~, ~] = forearm_complex_fast_solver(vh_cal_c(mask), vi_cal_c(mask), J_m, fmdl, ...
-    struct('freq', freq_hz, 'hp', opts.Hyperparameter, 'noser_exponent', opts.NoserExponent, ...
-           'c_scale', c_scale, 'd0_cache', d0_eps, 'weights', w_huber));
-
-eps_out = struct('active', true, 'freq_hz', freq_hz, ...
-    'delta_eps_r', imgr_eps.delta_eps_r, 'delta_eps', imgr_eps.delta_eps, ...
-    'img_eps', imgr_eps.img_eps, 'skew_before_deg', skew_before_deg, ...
-    'skew_after_deg', skew_after_deg);
 end
 
 function kf = select_permittivity_freq_index(mdata, opts)
@@ -1318,7 +1313,12 @@ for it = 1:n_iter
     end
     [imgr_step, ~, stats] = forearm_fast_solver(v_cur(mask), vi_m, J(mask, :), fmdl, solver_opts);
     if it == 1 && n_iter == 1
-        img_cur.elem_data = max(1e-4, sigma_bkg + imgr_step.elem_data);
+        imgr = imgr_step;
+        imgr.abs_elem_data = sigma_bkg + imgr_step.elem_data;
+        C_f = corrcoef(v_cur(mask), vi_m);
+        stats.fwd_corr = C_f(1,2);
+        stats.fwd_rel_res = norm(vi_m - v_cur(mask)) / max(1e-30, norm(vh_ref(mask)));
+        return;
     else
         step_size = 0.7;
         img_cur.elem_data = max(1e-4, img_cur.elem_data + step_size * imgr_step.elem_data);
@@ -1336,4 +1336,154 @@ imgr.name = sprintf('Single-Measurement Absolute Reconstruction (%d iter)', n_it
 C_f = corrcoef(v_cur(mask), vi_m);
 stats.fwd_corr = C_f(1,2);
 stats.fwd_rel_res = norm(vi_m - v_cur(mask)) / max(1e-30, norm(vh_ref(mask)));
+end
+
+function [imgr, stats] = solve_causal_bregman_softplus(fmdl, img_bkg, vh_ref, J_hom, v_eff, mask, centroids, d_bdry, sigma_bkg, n_iter, opts)
+% SOLVE_CAUSAL_BREGMAN_SOFTPLUS Strictly causal (sigma > 0) Dual-Woodbury Bregman-debiased
+% solver with C^inf softplus positivity barrier, boundary shell stiffening, asymmetric
+% positive-halo suppression, and optional multi-step nonlinear FEM Gauss-Newton refinement.
+N = size(fmdl.elems, 1);
+idx = find(mask);
+M = numel(idx);
+dv = v_eff(idx) - vh_ref(idx);
+
+hp       = opts.Hyperparameter;
+nos_exp  = opts.NoserExponent;
+use_nos  = strcmpi(opts.Prior, 'noser');
+sh_thick = opts.ShellThicknessCm;
+sh_w     = max(1.0, opts.ShellRegWeight);
+pos_w    = max(0.0, opts.PositivityWeight);
+n_breg   = max(1, round(opts.BregmanIterations));
+
+min_rat = max(1e-4, min(0.50, double(opts.CausalMinSigmaRatio)));
+sig_min = min_rat * sigma_bkg;
+tau     = max(1e-4, 0.075 * sigma_bkg);
+
+softplus_fn = @(x) max(x, 0) + log1p(exp(-abs(x)));
+link_sig    = @(th) sig_min + tau * softplus_fn((sigma_bkg + th - sig_min) / tau);
+link_der    = @(th) 1.0 ./ (1.0 + exp(-(sigma_bkg + th - sig_min) / tau));
+
+is_tank = isfield(fmdl, 'tank_meta') && strcmpi(fmdl.tank_meta.geometry, 'tank');
+bshell = (d_bdry <= sh_thick);
+if is_tank && sh_thick > 0
+    H_tank = fmdl.tank_meta.height;
+    bshell = bshell | (centroids(:,3) <= sh_thick) | (centroids(:,3) >= H_tank - sh_thick);
+end
+
+J_m0 = J_hom(idx, :);
+if use_nos
+    d_base0 = max(sum(J_m0.^2, 1)', 1e-12) .^ nos_exp;
+else
+    d_base0 = ones(N, 1);
+end
+Rb0 = d_base0;
+Rb0(bshell) = sh_w * Rb0(bshell);
+
+% Pass 1: Baseline Dual-Woodbury solve
+B0 = bsxfun(@times, J_m0', 1.0 ./ Rb0);
+A0 = J_m0 * B0;
+A0 = 0.5 * (A0 + A0');
+theta = B0 * ((A0 + (hp^2) * eye(M)) \ dv);
+clear B0 A0;
+
+% Pass 2..n_breg: Iterated Tikhonov / Bregman amplitude debiasing + positive-halo suppression
+theta0_neg = min(0, theta);
+for b_it = 2:n_breg
+    R_eff = Rb0;
+    if pos_w > 0
+        over_m = theta > 1e-3 * sigma_bkg;
+        R_eff(over_m) = R_eff(over_m) * (1.0 + pos_w);
+    end
+    B1 = bsxfun(@times, J_m0', 1.0 ./ R_eff);
+    A1 = J_m0 * B1;
+    A1 = 0.5 * (A1 + A1');
+    rhs_b = dv + J_m0 * theta0_neg;
+    theta = B1 * ((A1 + (hp^2) * eye(M)) \ rhs_b);
+    clear B1 A1;
+
+    if pos_w > 0
+        over_m2 = theta > 1e-3 * sigma_bkg;
+        if any(over_m2 & ~over_m)
+            R_eff2 = Rb0;
+            R_eff2(over_m2) = R_eff2(over_m2) * (1.0 + pos_w);
+            B2 = bsxfun(@times, J_m0', 1.0 ./ R_eff2);
+            A2 = J_m0 * B2;
+            A2 = 0.5 * (A2 + A2');
+            theta = B2 * ((A2 + (hp^2) * eye(M)) \ rhs_b);
+            clear B2 A2;
+        end
+    end
+end
+if n_breg == 1 && pos_w > 0
+    over_m = theta > 1e-3 * sigma_bkg;
+    if any(over_m)
+        R_eff = Rb0;
+        R_eff(over_m) = R_eff(over_m) * (1.0 + pos_w);
+        B1 = bsxfun(@times, J_m0', 1.0 ./ R_eff);
+        A1 = J_m0 * B1;
+        A1 = 0.5 * (A1 + A1');
+        theta = B1 * ((A1 + (hp^2) * eye(M)) \ dv);
+        clear B1 A1;
+    end
+end
+clear J_m0;
+
+sig_cur = link_sig(theta);
+
+% Optional multi-step Full-FEM Nonlinear Damped Gauss-Newton updates (when AbsoluteIterations >= 2)
+v_sim_m = vh_ref(idx);
+for gn_it = 2:n_iter
+    img_cur = mk_image(fmdl, sig_cur);
+    v_sim_full = double(fwd_solve(img_cur).meas(:));
+    v_sim_m = v_sim_full(idx);
+    J_full = calc_jacobian(img_cur);
+    J_sig = J_full(idx, :);
+    clear J_full;
+    eidors_cache('clear_all');
+
+    res_v = dv - (v_sim_m - vh_ref(idx));
+    dsig  = link_der(theta);
+    J_th  = bsxfun(@times, J_sig, dsig');
+    if use_nos
+        d_nos = max(sum(J_sig.^2, 1)', 1e-12) .^ nos_exp;
+    else
+        d_nos = ones(N, 1);
+    end
+    R_gn = d_nos;
+    R_gn(bshell) = sh_w * R_gn(bshell);
+    if pos_w > 0
+        over_gn = theta > 1e-3 * sigma_bkg;
+        R_gn(over_gn) = R_gn(over_gn) * (1.0 + pos_w);
+    end
+
+    B_inc = bsxfun(@times, J_th', 1.0 ./ R_gn);
+    A_inc = J_th * B_inc;
+    A_inc = 0.5 * (A_inc + A_inc');
+    hp_inc = 1.25 * hp;
+    dth = B_inc * ((A_inc + (hp_inc^2) * eye(M)) \ res_v);
+    clear B_inc A_inc J_sig J_th;
+
+    theta   = theta + 0.75 * dth;
+    sig_cur = link_sig(theta);
+end
+
+if n_iter >= 2
+    img_fin = mk_image(fmdl, sig_cur);
+    v_fin = double(fwd_solve(img_fin).meas(:));
+    v_sim_m = v_fin(idx);
+end
+
+imgr = mk_image(fmdl, 0);
+imgr.elem_data     = sig_cur - sigma_bkg;
+imgr.abs_elem_data = sig_cur;
+imgr.name          = sprintf('Causal Bregman-Softplus 3D Reconstruction (%d iter)', n_iter);
+
+C_f = corrcoef(v_sim_m, v_eff(idx));
+stats = struct();
+stats.num_meas    = M;
+stats.num_elems   = N;
+stats.min_sigma   = min(sig_cur);
+stats.max_sigma   = max(sig_cur);
+stats.fwd_corr    = C_f(1, 2);
+stats.fwd_rel_res = norm(v_eff(idx) - v_sim_m) / max(1e-30, norm(vh_ref(idx)));
 end

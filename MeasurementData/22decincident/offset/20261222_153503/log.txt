@@ -1,0 +1,8 @@
+Set log path to "C:/Users/PingW/OneDrive/Documents/EIT/MeasurementData/balltest/offset"
+Sample rate set to 250000.00 Hz (65.54 ms/frame), coherent_freqs=[473.02, 4974.37, 9979.25]
+Analog Discovery SDK ver:b'3.23.4'
+Analog Discovery device has been opened
+Analog Discovery device has been reset
+Analog Discovery status (single): fs=250000.00 Hz, samples=16384, buffer=16384, coherent_freqs=[473.02, 4974.37, 9979.25]
+Wavegen configured (stepped funcSine, cold switch): amp=0.6 V, offset=0.0 V, n_averages=1
+Electrode limits DISABLED: Ref max=0.1600 V, RMS min=Off, RMS max=Off

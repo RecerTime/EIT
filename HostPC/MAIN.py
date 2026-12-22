@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
+    QPushButton,
     QSpinBox,
 )
 
@@ -40,6 +41,7 @@ class MyWindow(QMainWindow, Ui_MainWindow):
     sig_set_sample_rate = QtCore.pyqtSignal(int)
     sig_ad_init = QtCore.pyqtSignal()
     sig_start_measurement = QtCore.pyqtSignal()
+    sig_return_to_home = QtCore.pyqtSignal(int, int)
 
     def __init__(self, parent=None):
         super(MyWindow, self).__init__(parent)
@@ -76,6 +78,7 @@ class MyWindow(QMainWindow, Ui_MainWindow):
         self.sig_set_sample_rate.connect(self.control.set_sample_rate)
         self.sig_ad_init.connect(self.control.ad_init)
         self.sig_start_measurement.connect(self.control.start_measurement)
+        self.sig_return_to_home.connect(self.control.return_to_home)
 
         self.control.sig_serial_done.connect(self._on_serial_connected)
         self.control.sig_pattern_loaded.connect(self._on_pattern_loaded)
@@ -96,6 +99,9 @@ class MyWindow(QMainWindow, Ui_MainWindow):
         # Sync initial GUI values with Control defaults
         self.radioButton_motor_off.setChecked(not self.control.use_stepper)
         self.radioButton_motor_on.setChecked(self.control.use_stepper)
+        self.spin_home_up.setValue(int(self.control.home_pos[0]))
+        self.spin_home_down.setValue(int(self.control.home_pos[1]))
+        self._set_home_controls_visible(self.control.use_stepper)
         self.spinBox_boards.setValue(self.control.measurement_boards)
         self.spinBox_elec_per_board.setValue(self.control.elec_per_board)
         self.widget.setConfig(self.control.measurement_boards, self.control.elec_per_board)
@@ -120,8 +126,19 @@ class MyWindow(QMainWindow, Ui_MainWindow):
         self.setMaximumSize(QtCore.QSize(850, 835))
         self.resize(850, 835)
 
-        # Expand logbox and adjust Hardware Configuration box to include Sample Rate (Hz)
-        self.logbox.setGeometry(QtCore.QRect(52, 395, 307, 383))
+        # Adjust left-column layout: place stepper position controls right under Motor On/Off,
+        # and shift Pattern, CSV filepath, Log label, and logbox down by 34 px.
+        self.label_pattern.setGeometry(QtCore.QRect(50, 322, 90, 24))
+        self.radioButton_pattern_hardcoded.setGeometry(QtCore.QRect(150, 322, 90, 24))
+        self.radioButton_pattern_csv.setGeometry(QtCore.QRect(245, 322, 85, 24))
+
+        self.label_pattern_path.setGeometry(QtCore.QRect(50, 358, 65, 24))
+        self.button_pattern_pathselect.setGeometry(QtCore.QRect(120, 358, 24, 24))
+        self.textbox_pattern_filepath.setGeometry(QtCore.QRect(150, 358, 170, 24))
+        self.led_pattern.setGeometry(QtCore.QRect(330, 358, 24, 24))
+
+        self.label_4.setGeometry(QtCore.QRect(52, 396, 152, 25))
+        self.logbox.setGeometry(QtCore.QRect(52, 427, 307, 351))
         self.groupBox_hw_config.setGeometry(QtCore.QRect(390, 462, 415, 124))
         self.label_boards.setGeometry(QtCore.QRect(16, 26, 180, 26))
         self.spinBox_boards.setGeometry(QtCore.QRect(204, 26, 95, 26))
@@ -148,6 +165,28 @@ class MyWindow(QMainWindow, Ui_MainWindow):
 
         self.start_btn.setGeometry(QtCore.QRect(390, 738, 110, 40))
         self.progressBar.setGeometry(QtCore.QRect(515, 738, 290, 40))
+
+        self.lbl_home_up = QLabel("Up:", parent=self.centralwidget)
+        self.lbl_home_up.setGeometry(QtCore.QRect(52, 286, 22, 26))
+
+        self.spin_home_up = QSpinBox(parent=self.centralwidget)
+        self.spin_home_up.setGeometry(QtCore.QRect(76, 286, 74, 26))
+        self.spin_home_up.setRange(0, 999)
+        self.spin_home_up.setToolTip("Target position for upper stepper ring (0–999)")
+
+        self.lbl_home_down = QLabel("Dn:", parent=self.centralwidget)
+        self.lbl_home_down.setGeometry(QtCore.QRect(156, 286, 22, 26))
+
+        self.spin_home_down = QSpinBox(parent=self.centralwidget)
+        self.spin_home_down.setGeometry(QtCore.QRect(180, 286, 74, 26))
+        self.spin_home_down.setRange(0, 999)
+        self.spin_home_down.setToolTip("Target position for lower stepper ring (0–999)")
+
+        self.btn_return_home = QPushButton("Move to Pos", parent=self.centralwidget)
+        self.btn_return_home.setGeometry(QtCore.QRect(262, 286, 97, 26))
+        self.btn_return_home.setToolTip("Move stepper rings to (Up, Down); defaults to Control.home_pos")
+        self.btn_return_home.clicked.connect(self._on_return_home_clicked)
+        self._set_home_controls_visible(False)
 
         self.groupBox_limits = QGroupBox("Bad-Electrode Limits (Auto-Exclude)", parent=self.centralwidget)
         self.groupBox_limits.setGeometry(QtCore.QRect(390, 594, 415, 134))
@@ -343,8 +382,24 @@ class MyWindow(QMainWindow, Ui_MainWindow):
         else:
             self.led_pattern.setColor("red")
 
+    def _set_home_controls_visible(self, visible: bool):
+        self.lbl_home_up.setVisible(visible)
+        self.spin_home_up.setVisible(visible)
+        self.lbl_home_down.setVisible(visible)
+        self.spin_home_down.setVisible(visible)
+        self.btn_return_home.setVisible(visible)
+
+    def _on_return_home_clicked(self):
+        self.spin_home_up.interpretText()
+        self.spin_home_down.interpretText()
+        self.sig_return_to_home.emit(
+            int(self.spin_home_up.value()),
+            int(self.spin_home_down.value()),
+        )
+
     def _on_stepper_toggled(self, checked: bool):
         self.sig_set_use_stepper.emit(checked)
+        self._set_home_controls_visible(checked)
 
     def _on_boards_changed(self, boards: int):
         self.sig_set_boards.emit(boards)

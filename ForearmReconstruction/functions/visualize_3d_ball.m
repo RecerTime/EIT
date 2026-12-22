@@ -17,6 +17,7 @@ addParameter(p, 'SavePath', '', @(x) ischar(x) || isstring(x));
 addParameter(p, 'FieldData', [], @isnumeric);
 addParameter(p, 'QuantityLabel', 'Conductivity (\Delta\sigma)', @(x) ischar(x) || isstring(x));
 addParameter(p, 'IsoColor', [0.20, 0.60, 0.92], @isnumeric);
+addParameter(p, 'LogColorScale', false, @(x) islogical(x) || isnumeric(x));
 parse(p, fmdl, imgI, imgr, varargin{:});
 
 bkg_sigma  = p.Results.BkgSigma;
@@ -27,6 +28,7 @@ save_path  = char(p.Results.SavePath);
 field_data = p.Results.FieldData;
 qty_label  = char(p.Results.QuantityLabel);
 iso_color  = p.Results.IsoColor;
+use_log    = logical(p.Results.LogColorScale);
 
 R_tank = 5.5;
 H_tank = 8.0;
@@ -177,8 +179,37 @@ F_slice = scatteredInterpolant(centroids(:,1), centroids(:,2), centroids(:,3), .
 V_sl = F_slice(X_sl, Y_sl, Z_sl);
 V_sl(~in_sl) = NaN;
 
-im_h = imagesc(ax2, gx_sl, gz_sl, V_sl);
-set(im_h, 'AlphaData', double(in_sl & isfinite(V_sl)));
+tk_sl = [];
+tl_sl = {};
+if ~is_custom_field && use_log
+    vals_all = slice_elem(isfinite(slice_elem));
+    vmin_s = min(vals_all);
+    vmax_s = max(vals_all);
+    if vmax_s <= vmin_s; vmax_s = vmin_s + max(1e-6, abs(vmin_s) * 0.1); end
+    if vmin_s > 0
+        V_plot = nan(size(V_sl));
+        ok_s = isfinite(V_sl) & (V_sl > 0);
+        V_plot(ok_s) = log10(V_sl(ok_s));
+        clim_sl = [log10(vmin_s), log10(vmax_s)];
+        tk_sl = linspace(clim_sl(1), clim_sl(2), 6);
+        tl_sl = arrayfun(@(t) sprintf('%.3g', 10.^t), tk_sl, 'UniformOutput', false);
+        cbar_lbl = '\sigma (S/m) [log scale]';
+    else
+        lin_s = max(1e-3, 0.1 * max(abs(bkg_sigma), 1e-3));
+        symlog_fn = @(x) sign(x) .* log10(1 + abs(x) ./ lin_s);
+        V_plot = symlog_fn(V_sl);
+        clim_sl = [symlog_fn(vmin_s), symlog_fn(vmax_s)];
+        tk_sl = linspace(clim_sl(1), clim_sl(2), 7);
+        inv_v = sign(tk_sl) .* lin_s .* (10.^abs(tk_sl) - 1);
+        tl_sl = arrayfun(@(v) sprintf('%.3g', v), inv_v, 'UniformOutput', false);
+        cbar_lbl = '\sigma (S/m) [signed log]';
+    end
+else
+    V_plot = V_sl;
+end
+
+im_h = imagesc(ax2, gx_sl, gz_sl, V_plot);
+set(im_h, 'AlphaData', double(in_sl & isfinite(V_plot)));
 set(ax2, 'YDir', 'normal');
 colormap(ax2, cmap_sl);
 if numel(clim_sl) == 2 && isfinite(clim_sl(1)) && isfinite(clim_sl(2)) && clim_sl(2) > clim_sl(1)
@@ -186,6 +217,7 @@ if numel(clim_sl) == 2 && isfinite(clim_sl(1)) && isfinite(clim_sl(2)) && clim_s
 end
 cb2 = colorbar(ax2);
 cb2.Label.String = cbar_lbl;
+if ~isempty(tk_sl); cb2.Ticks = tk_sl; cb2.TickLabels = tl_sl; end
 
 % Overlay reconstructed isosurface contour and optional reference contour at Y = 0
 V_anom_sl = F_recon(X_sl, Y_sl, Z_sl);

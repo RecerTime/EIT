@@ -1,0 +1,170 @@
+{
+  "n_measurements_completed": 896,
+  "n_measurements_planned": 896,
+  "total_wall_s": 414.7324,
+  "total_wall_min": 6.912,
+  "mean_row_ms": 395.165,
+  "median_row_ms": 398.211,
+  "ad_config": {
+    "driver": "AD_coherent",
+    "sample_rate_hz": 500000.0,
+    "n_samples": 16384,
+    "n_averages": 1,
+    "mux_settle_s": 0.003,
+    "tone_settle_s": 0.006,
+    "exc_freqs_hz": [
+      61.035,
+      4974.365,
+      9979.248
+    ]
+  },
+  "stages": {
+    "stepper_ms": {
+      "label": "Stepper motor move & wait",
+      "total_s": 0.0,
+      "pct_of_wall": 0.0,
+      "mean_ms": 0.0,
+      "median_ms": 0.0,
+      "p95_ms": 0.0,
+      "max_ms": 0.0
+    },
+    "modbus_reset_ms": {
+      "label": "Modbus CrossPointReset (x2 boards)",
+      "total_s": 42.5126,
+      "pct_of_wall": 10.25,
+      "mean_ms": 47.447,
+      "median_ms": 50.165,
+      "p95_ms": 64.332,
+      "max_ms": 76.595
+    },
+    "modbus_connect_ms": {
+      "label": "Modbus CrossPointConnect (x4 pins)",
+      "total_s": 97.424,
+      "pct_of_wall": 23.49,
+      "mean_ms": 108.732,
+      "median_ms": 114.284,
+      "p95_ms": 132.224,
+      "max_ms": 144.461
+    },
+    "mux_settle_ms": {
+      "label": "AD mux_settle sleep",
+      "total_s": 12.9648,
+      "pct_of_wall": 3.13,
+      "mean_ms": 14.47,
+      "median_ms": 15.42,
+      "p95_ms": 17.773,
+      "max_ms": 29.723
+    },
+    "awg_config_ms": {
+      "label": "AD AWG configure & cold stop",
+      "total_s": 3.4956,
+      "pct_of_wall": 0.84,
+      "mean_ms": 3.901,
+      "median_ms": 3.191,
+      "p95_ms": 6.582,
+      "max_ms": 60.231
+    },
+    "tone_settle_ms": {
+      "label": "AD tone_settle sleep (all freqs)",
+      "total_s": 75.699,
+      "pct_of_wall": 18.25,
+      "mean_ms": 84.485,
+      "median_ms": 83.697,
+      "p95_ms": 102.074,
+      "max_ms": 115.265
+    },
+    "adc_capture_ms": {
+      "label": "AD ADC hardware frame capture",
+      "total_s": 95.6466,
+      "pct_of_wall": 23.06,
+      "mean_ms": 106.748,
+      "median_ms": 105.691,
+      "p95_ms": 111.317,
+      "max_ms": 127.322
+    },
+    "usb_transfer_ms": {
+      "label": "AD USB buffer read & Python copy",
+      "total_s": 16.1079,
+      "pct_of_wall": 3.88,
+      "mean_ms": 17.978,
+      "median_ms": 13.713,
+      "p95_ms": 37.269,
+      "max_ms": 93.424
+    },
+    "dsp_demod_ms": {
+      "label": "AD DSP demodulation (DFT/DLIA)",
+      "total_s": 9.5854,
+      "pct_of_wall": 2.31,
+      "mean_ms": 10.698,
+      "median_ms": 7.094,
+      "p95_ms": 27.515,
+      "max_ms": 124.331
+    },
+    "csv_write_ms": {
+      "label": "CSV row serialize & write",
+      "total_s": 0.0487,
+      "pct_of_wall": 0.01,
+      "mean_ms": 0.054,
+      "median_ms": 0.042,
+      "p95_ms": 0.112,
+      "max_ms": 0.236
+    },
+    "ui_emit_ms": {
+      "label": "Qt UI & log signal emit",
+      "total_s": 0.2167,
+      "pct_of_wall": 0.05,
+      "mean_ms": 0.242,
+      "median_ms": 0.117,
+      "p95_ms": 0.575,
+      "max_ms": 5.603
+    },
+    "other_ms": {
+      "label": "Loop / Python overhead",
+      "total_s": 0.3663,
+      "pct_of_wall": 0.09,
+      "mean_ms": 0.409,
+      "median_ms": 0.335,
+      "p95_ms": 0.816,
+      "max_ms": 1.509
+    }
+  },
+  "csv_header_s": 0.0002,
+  "csv_flush_s": 0.0364,
+  "qlog_io": {
+    "csv_serialize_s": 0.0277,
+    "csv_write_s": 0.0115,
+    "csv_flush_s": 0.036,
+    "log_write_s": 0.7347,
+    "log_lines_written": 912
+  },
+  "unchanged_injection_rows": 832,
+  "per_frequency_mean_ms": [
+    {
+      "freq_hz": 61.035,
+      "mean_tone_settle_ms": 59.033,
+      "mean_adc_capture_ms": 35.651,
+      "mean_usb_transfer_ms": 6.312,
+      "mean_dsp_demod_ms": 3.711,
+      "mean_awg_config_ms": 1.363,
+      "mean_total_ms": 106.071
+    },
+    {
+      "freq_hz": 4974.365,
+      "mean_tone_settle_ms": 12.645,
+      "mean_adc_capture_ms": 35.547,
+      "mean_usb_transfer_ms": 5.963,
+      "mean_dsp_demod_ms": 3.614,
+      "mean_awg_config_ms": 1.081,
+      "mean_total_ms": 58.85
+    },
+    {
+      "freq_hz": 9979.248,
+      "mean_tone_settle_ms": 12.807,
+      "mean_adc_capture_ms": 35.55,
+      "mean_usb_transfer_ms": 5.703,
+      "mean_dsp_demod_ms": 3.372,
+      "mean_awg_config_ms": 0.979,
+      "mean_total_ms": 58.411
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+Set log path to "C:/Users/PingW/OneDrive/Documents/EIT/MeasurementData/balltest/offset"
+Sample rate set to 250000.00 Hz (65.54 ms/frame), coherent_freqs=[45.78, 4974.37, 9979.25]
+Analog Discovery SDK ver:b'3.23.4'
+Analog Discovery device has been opened
+Analog Discovery device has been reset
+Analog Discovery status (single): fs=250000.00 Hz, samples=16384, buffer=16384, coherent_freqs=[45.78, 4974.37, 9979.25]
+Wavegen configured (stepped funcSine, cold switch): amp=0.6 V, offset=0.0 V, n_averages=1
+Sample rate set to 275000.00 Hz (59.58 ms/frame), coherent_freqs=[50.35, 4968.26, 9986.88]
+Sample rate set to 300000.00 Hz (54.61 ms/frame), coherent_freqs=[36.62, 4980.47, 9979.25]
+Sample rate set to 325000.00 Hz (50.41 ms/frame), coherent_freqs=[39.67, 4978.94, 9977.72]
+Sample rate set to 350000.00 Hz (46.81 ms/frame), coherent_freqs=[42.72, 4977.42, 9976.2]
+Sample rate set to 375000.00 Hz (43.69 ms/frame), coherent_freqs=[45.78, 4966.74, 9979.25]
+Sample rate set to 400000.00 Hz (40.96 ms/frame), coherent_freqs=[48.83, 4980.47, 9985.35]
+Sample rate set to 425000.00 Hz (38.55 ms/frame), coherent_freqs=[51.88, 4980.47, 9986.88]
+Sample rate set to 450000.00 Hz (36.41 ms/frame), coherent_freqs=[54.93, 4971.31, 9970.09]
+Sample rate set to 475000.00 Hz (34.49 ms/frame), coherent_freqs=[57.98, 4986.57, 9973.14]
+Sample rate set to 500000.00 Hz (32.77 ms/frame), coherent_freqs=[61.04, 4974.37, 9979.25]
+Electrode limits DISABLED: Ref max=0.1600 V, RMS min=Off, RMS max=Off
+Sample rate set to 500000.00 Hz (32.77 ms/frame), coherent_freqs=[61.04, 4974.37, 9979.25]
+Electrode limits DISABLED: Ref max=0.1600 V, RMS min=Off, RMS max=Off
+Starting measurements for position 1/4: (up=666, down=0)
+[1/896 (0%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 1/14 (Meas+ 2, Meas- 17) | 452.9ms (mb=197.5, setl=113.5, acq=134.8, dsp=6.6, csv=0.03)
+[2/896 (0%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 2/14 (Meas+ 3, Meas- 18) | 431.9ms (mb=194.4, setl=112.8, acq=119.4, dsp=5.0, csv=0.03)
+[3/896 (0%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 3/14 (Meas+ 5, Meas- 20) | 440.8ms (mb=187.5, setl=94.8, acq=150.3, dsp=7.8, csv=0.03)
+[4/896 (0%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 4/14 (Meas+ 6, Meas- 21) | 423.3ms (mb=192.0, setl=104.9, acq=120.8, dsp=5.3, csv=0.04)
+[5/896 (0%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 5/14 (Meas+ 7, Meas- 22) | 423.1ms (mb=176.9, setl=110.6, acq=130.0, dsp=5.2, csv=0.03)
+[6/896 (0%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 6/14 (Meas+ 8, Meas- 23) | 424.5ms (mb=183.6, setl=94.6, acq=138.6, dsp=7.3, csv=0.03)
+[7/896 (0%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 7/14 (Meas+ 9, Meas- 24) | 422.1ms (mb=186.4, setl=102.1, acq=128.6, dsp=4.8, csv=0.03)
+[8/896 (0%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 8/14 (Meas+ 10, Meas- 25) | 442.0ms (mb=188.2, setl=111.2, acq=136.1, dsp=6.1, csv=0.03)
+[9/896 (1%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 9/14 (Meas+ 11, Meas- 26) | 405.9ms (mb=192.2, setl=89.8, acq=118.4, dsp=5.2, csv=0.03)
+[10/896 (1%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 10/14 (Meas+ 12, Meas- 27) | 394.1ms (mb=172.1, setl=96.0, acq=120.4, dsp=5.3, csv=0.03)
+[11/896 (1%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 11/14 (Meas+ 13, Meas- 28) | 429.4ms (mb=185.6, setl=107.5, acq=130.5, dsp=5.3, csv=0.03)
+[12/896 (1%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 12/14 (Meas+ 14, Meas- 29) | 410.6ms (mb=165.9, setl=116.0, acq=122.9, dsp=5.5, csv=0.03)
+[13/896 (1%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 13/14 (Meas+ 15, Meas- 30) | 400.5ms (mb=184.7, setl=89.4, acq=121.3, dsp=4.7, csv=0.03)
+[14/896 (1%)] Pos 1/4 (666, 0) | Stim 1/16 (Inj+ 1, Inj- 19) | Pair 14/14 (Meas+ 16, Meas- 31) | 415.5ms (mb=195.4, setl=90.4, acq=123.2, dsp=6.2, csv=0.04)
+[15/896 (1%)] Pos 1/4 (666, 0) | Stim 2/16 (Inj+ 2, Inj- 20) | Pair 1/14 (Meas+ 1, Meas- 32) | 427.2ms (mb=185.1, setl=102.7, acq=132.5, dsp=6.5, csv=0.05)
+[16/896 (1%)] Pos 1/4 (666, 0) | Stim 2/16 (Inj+ 2, Inj- 20) | Pair 2/14 (Meas+ 3, Meas- 18) | 416.4ms (mb=194.0, setl=97.7, acq=119.3, dsp=5.1, csv=0.03)
+[17/896 (1%)] Pos 1/4 (666, 0) | Stim 2/16 (Inj+ 2, Inj- 20) | Pair 3/14 (Meas+ 4, Meas- 19) | 404.1ms (mb=176.7, setl=93.5, acq=126.2, dsp=7.3, csv=0.03)
+[18/896 (2%)] Pos 1/4 (666, 0) | Stim 2/16 (Inj+ 2, Inj- 20) | Pair 4/14 (Meas+ 6, Meas- 21) | 429.5ms (mb=193.5, setl=109.7, acq=121.1, dsp=4.7, csv=0.03)
+[19/896 (2%)] Pos 1/4 (666, 0) | Stim 2/16 (Inj+ 2, Inj- 20) | Pair 5/14 (Meas+ 7, Meas- 22) | 383.8ms (mb=154.9, setl=106.0, acq=117.3, dsp=5.2, csv=0.03)
+[20/896 (2%)] Pos 1/4 (666, 0) | Stim 2/16 (Inj+ 2, Inj- 20) | Pair 6/14 (Meas+ 8, Meas- 23) | 359.7ms (mb=131.4, setl=92.1, acq=128.4, dsp=7.4, csv=0.06)
+[21/896 (2%)] Pos 1/4 (666, 0) | Stim 2/16 (Inj+ 2, Inj- 20) | Pair 7/14 (Meas+ 9, Meas- 24) | 390.6ms (mb=133.5, setl=109.7, acq=136.2, dsp=10.8, csv=0.04)
+[22/896 (2%)] Pos 1/4 (666, 0) | Stim 2/16 (Inj+ 2, Inj- 20) | Pair 8/14 (Meas+ 10, Meas- 25) | 381.3ms (mb=161.7, setl=95.2, acq=118.8, dsp=5.3, csv=0.04)
+[23/896 (2%)] Pos 1/4 (666, 0) | Stim 2/16 (Inj+ 2, Inj- 20) | Pair 9/14 (Meas+ 11, Meas- 26) | 429.0ms (mb=185.9, setl=100.3, acq=132.5, dsp=9.9, csv=0.07)
+[24/896 (2%)] Pos 1/4 (666, 0) | Stim 2/16 (Inj+ 2, Inj- 20) | Pair 10/14 (Meas+ 12, Meas- 27) | 442.4ms (mb=204.7, setl=109.9, acq=122.6, dsp=4.7, csv=0.04)

@@ -30,7 +30,7 @@ DEFAULT_N_SAMPLES = 16384
 # Exact DFT bin indices at 250 kS/s / 16384 pts (df = 15.258789 Hz),
 # chosen >= 20 Hz away from all 50 Hz mains harmonics and <= 10 kHz:
 #   31 -> 473.02 Hz, 67 -> 1022.34 Hz, 326 -> 4974.37 Hz, 654 -> 9979.25 Hz
-DEFAULT_COHERENT_BINS = (31, 67, 326, 654)
+DEFAULT_COHERENT_BINS = (3, 326, 654)
 DEFAULT_TARGET_FREQS_HZ = tuple(
     k * (float(DEFAULT_SAMPLE_RATE_HZ) / int(DEFAULT_N_SAMPLES))
     for k in DEFAULT_COHERENT_BINS
