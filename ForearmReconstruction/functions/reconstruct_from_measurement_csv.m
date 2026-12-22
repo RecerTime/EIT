@@ -33,12 +33,15 @@ addParameter(p, 'Hyperparameter', 0.08, @isnumeric);
 addParameter(p, 'Prior', 'noser', @(x) ischar(x) || isstring(x));
 addParameter(p, 'NoserExponent', 0.50, @isnumeric);
 addParameter(p, 'BackgroundSigma', 0.120, @isnumeric);
+addParameter(p, 'BackgroundEpsR', 80.0, @isnumeric);
+addParameter(p, 'PermittivityFreqHz', [], @isnumeric);
 addParameter(p, 'CalibrateGain', true, @islogical);
 addParameter(p, 'AbsoluteIterations', 1, @isnumeric);
 % Extended robust hardware & complex options
 addParameter(p, 'ReconMethod', 'fast_dual', @(x) ischar(x) || isstring(x));
 addParameter(p, 'AutoPruneElectrodes', false, @islogical);
 addParameter(p, 'ExcludeHardwareSkippedElectrodes', true, @islogical);
+addParameter(p, 'RefMaxThresholdV', 2.0, @isnumeric);
 addParameter(p, 'BadElectrodes', [], @isnumeric);
 addParameter(p, 'MultiFreqHFAvg', false, @islogical);
 addParameter(p, 'GainCalibration', 'global', @(x) ischar(x) || isstring(x));
@@ -80,29 +83,39 @@ img_bkg = mk_image(fmdl, sigma_bkg);
 solver_opts = struct('hp', opts.Hyperparameter, 'prior', char(opts.Prior), ...
     'noser_exponent', opts.NoserExponent);
 
-if ~is_single_meas
-    % Standard two-measurement difference EIT
-    J = calc_jacobian(img_bkg);
-    [imgr, ~, stats] = forearm_fast_solver(vh_data.meas, vi_data.meas, J, fmdl, solver_opts);
-    imgr.abs_elem_data = sigma_bkg + imgr.elem_data;
-    stats.mode = 'difference_csv';
-    return;
-end
-
-%% Single-Measurement Absolute Reconstruction
+%% Unified Pipeline (Difference EIT & Single-Measurement Absolute EIT)
 t_start = tic;
 vh_sim = fwd_solve(img_bkg);
 vh_ref = double(vh_sim.meas(:));
 n_ch_total = numel(vh_ref);
 n_elecs = numel(fmdl.electrode);
-
-% 4. Build real signal vector (optional high-frequency >= 2 kHz norm_signed_amp averaging)
-[vi_raw, vi_mad_ref, hf_freqs_used] = extract_real_measurement(vi_data, opts);
-
-% 5. Automated faulty-electrode (hardware-skipped + open/shorted pre-step + correlation) + 5.0*MAD channel pruning
 elecs = double([vi_data.src_elec(:), vi_data.snk_elec(:), ...
                 vi_data.meas_pos_elec(:), vi_data.meas_neg_elec(:)]);
+
+% 4. Build real signal vector(s) (optional high-frequency >= 2 kHz norm_signed_amp averaging)
+[vi_raw, vi_mad_ref, hf_freqs_used] = extract_real_measurement(vi_data, opts);
+if ~is_single_meas
+    [vh_raw, vh_mad_ref, ~] = extract_real_measurement(vh_data, opts);
+end
+
+% 5. Automated faulty-electrode (manual + hw-skipped + ref > RefMaxThresholdV + open/shorted + low-corr < 0.50)
+%    and 5.0*MAD residual channel pruning
 [mask, bad_elecs, prune_info] = detect_and_prune_channels(vi_raw, vi_mad_ref, vi_data, vh_ref, elecs, n_elecs, opts);
+if ~is_single_meas
+    [mask_h, bad_h, prune_h] = detect_and_prune_channels(vh_raw, vh_mad_ref, vh_data, vh_ref, elecs, n_elecs, opts);
+    mask = mask & mask_h;
+    bad_elecs = unique([bad_elecs, bad_h]);
+    prune_info.hw_excluded_electrodes = unique([prune_info.hw_excluded_electrodes, prune_h.hw_excluded_electrodes]);
+    prune_info.open_electrodes        = unique([prune_info.open_electrodes, prune_h.open_electrodes]);
+    prune_info.shorted_electrodes     = unique([prune_info.shorted_electrodes, prune_h.shorted_electrodes]);
+    prune_info.corr_electrodes        = unique([prune_info.corr_electrodes, prune_h.corr_electrodes]);
+    if isempty(bad_elecs);                         bad_elecs                         = []; end
+    if isempty(prune_info.hw_excluded_electrodes); prune_info.hw_excluded_electrodes = []; end
+    if isempty(prune_info.open_electrodes);        prune_info.open_electrodes        = []; end
+    if isempty(prune_info.shorted_electrodes);     prune_info.shorted_electrodes     = []; end
+    if isempty(prune_info.corr_electrodes);        prune_info.corr_electrodes        = []; end
+    mask = mask & isfinite(vh_raw);
+end
 if sum(mask) < 4
     error('reconstruct_from_measurement_csv:InsufficientChannels', ...
         ['Only %d / %d valid measurement channels remain after electrode/channel pruning ' ...
@@ -112,8 +125,28 @@ if sum(mask) < 4
         mat2str(prune_info.shorted_electrodes), mat2str(prune_info.corr_electrodes));
 end
 
-% 6. Amplitude / electrode-impedance gain calibration
-[vi_cal, gain, lg_params] = calibrate_real_voltages(vi_raw, vh_ref, elecs, mask, n_elecs, opts);
+% 6. Polarity alignment & amplitude / electrode-impedance gain calibration
+if opts.CalibrateGain
+    pol_i = sign(vi_raw(mask)' * vh_ref(mask));
+    if pol_i == 0; pol_i = 1.0; end
+    vi_raw = pol_i * vi_raw;
+    if ~is_single_meas
+        pol_h = sign(vh_raw(mask)' * vh_ref(mask));
+        if pol_h == 0; pol_h = 1.0; end
+        vh_raw = pol_h * vh_raw;
+    end
+end
+[vi_cal, gain_i, lg_params_i] = calibrate_real_voltages(vi_raw, vh_ref, elecs, mask, n_elecs, opts);
+if ~is_single_meas
+    [vh_cal, gain_h, lg_params_h] = calibrate_real_voltages(vh_raw, vh_ref, elecs, mask, n_elecs, opts);
+    v_eff     = vh_ref + (vi_cal - vh_cal);
+    gain      = gain_h;
+    lg_params = lg_params_h;
+else
+    v_eff     = vi_cal;
+    gain      = gain_i;
+    lg_params = lg_params_i;
+end
 
 % 7. Precompute homogeneous Jacobian & element geometry when needed
 recon_method = lower(char(opts.ReconMethod));
@@ -129,22 +162,30 @@ if opts.UseFdSoftPrior && isfield(vi_data, 'freqs') && sum(vi_data.freqs >= 2000
     fd_support = compute_fd_support(vi_data, vh_ref, J_hom, fmdl, mask, d_bdry);
 end
 
-% 8. Optional antisymmetric phase de-skewed quadrature permittivity (Track 2)
+% 8. Optional complex permittivity
+%    - Difference mode: per-channel phase de-rotation using measured vh_c
+%    - Single-measurement mode: reciprocal antisymmetric phase de-skewing
 eps_out = struct('active', false);
-if opts.ReconstructPermittivity && isfield(vi_data, 'freqs') && isfield(vi_data, 'ref') && ...
-        isfield(vi_data, 'phase_diff') && any(vi_data.ref(:) > 0)
-    eps_out = reconstruct_deskewed_permittivity(vi_data, vh_ref, J_hom, fmdl, elecs, mask, d_bdry, d_elec, n_elecs);
+if opts.ReconstructPermittivity
+    if ~is_single_meas && isfield(vi_data, 'freqs') && isfield(vh_data, 'freqs') && ...
+            isfield(vi_data, 'phase_diff') && isfield(vh_data, 'phase_diff')
+        eps_out = reconstruct_difference_permittivity(vh_data, vi_data, vh_ref, J_hom, fmdl, ...
+            mask, d_bdry, d_elec, sigma_bkg, opts);
+    elseif isfield(vi_data, 'freqs') && isfield(vi_data, 'ref') && ...
+            isfield(vi_data, 'phase_diff') && any(vi_data.ref(:) > 0)
+        eps_out = reconstruct_deskewed_permittivity(vi_data, vh_ref, J_hom, fmdl, elecs, mask, d_bdry, d_elec, n_elecs);
+    end
 end
 
 % 9. Conductivity reconstruction ('robust_tv_gn' vs default 'fast_dual')
 n_iter = max(1, round(opts.AbsoluteIterations));
 if strcmp(recon_method, 'robust_tv_gn')
-    [imgr, gn_hist] = solve_robust_tv_gn(fmdl, img_bkg, vh_ref, J_hom, vi_cal, mask, ...
+    [imgr, gn_hist] = solve_robust_tv_gn(fmdl, img_bkg, vh_ref, J_hom, v_eff, mask, ...
         centroids, vols, d_bdry, sigma_bkg, n_iter, fd_support, opts);
     stats = struct('t_total', toc(t_start), 'nl_corr', gn_hist.fwd_corr(end), ...
         'nl_rel_res', gn_hist.fwd_rel_res(end), 'gn_history', gn_hist);
 else
-    [imgr, stats] = solve_fast_dual_iter(fmdl, img_bkg, vh_ref, J_hom, vi_cal, mask, ...
+    [imgr, stats] = solve_fast_dual_iter(fmdl, img_bkg, vh_ref, J_hom, v_eff, mask, ...
         sigma_bkg, n_iter, solver_opts);
     stats.nl_corr = stats.fwd_corr;
     stats.nl_rel_res = stats.fwd_rel_res;
@@ -159,26 +200,39 @@ if eps_out.active
     imgr.delta_gamma = imgr.elem_data + 1i * omega * eps_out.delta_eps;
     imgr.img_eps     = eps_out.img_eps;
     imgr.freq        = eps_out.freq_hz;
-    stats.eps_freq_hz   = eps_out.freq_hz;
-    stats.rec_im_before = eps_out.rec_before;
-    stats.rec_im_after  = eps_out.rec_after;
+    stats.eps_freq_hz = eps_out.freq_hz;
+    if isfield(eps_out, 'skew_before_deg')
+        stats.phase_skew_deg_before = eps_out.skew_before_deg;
+        stats.phase_skew_deg_after  = eps_out.skew_after_deg;
+    else
+        stats.rec_im_before = eps_out.rec_before;
+        stats.rec_im_after  = eps_out.rec_after;
+    end
 end
 
 % Package return data and stats (avoid double-dividing by Gain when pre-calibrated/pruned)
-precal_or_pruned = opts.AutoPruneElectrodes || ~isempty(opts.BadElectrodes) || ~isempty(bad_elecs) || ...
-    strcmpi(opts.GainCalibration, 'loggain64') || opts.MultiFreqHFAvg;
-if precal_or_pruned
+precal_or_pruned = ~is_single_meas || opts.AutoPruneElectrodes || ~isempty(opts.BadElectrodes) || ...
+    ~isempty(bad_elecs) || strcmpi(opts.GainCalibration, 'loggain64') || opts.MultiFreqHFAvg;
+if ~is_single_meas
+    vh_data.meas = vh_cal(mask);
+    vi_data.meas = vi_cal(mask);
+    stats.gain_calibrated    = 1.0;
+    stats.raw_gain_factor    = gain_h;
+    stats.raw_gain_factor_vi = gain_i;
+    stats.mode               = 'difference_csv';
+elseif precal_or_pruned
     vh_data = struct('meas', vh_ref(mask), 'control_csv', vi_data.control_csv, 'stim', vi_data.stim);
     vi_data.meas = vi_cal(mask);
     stats.gain_calibrated = 1.0;
     stats.raw_gain_factor = gain;
+    stats.mode            = 'single_measurement_absolute';
 else
     vh_data = struct('meas', vh_ref, 'control_csv', vi_data.control_csv, 'stim', vi_data.stim);
     stats.gain_calibrated = gain;
     stats.raw_gain_factor = gain;
+    stats.mode            = 'single_measurement_absolute';
 end
 
-stats.mode                   = 'single_measurement_absolute';
 stats.recon_method           = recon_method;
 stats.gain_method            = lower(char(opts.GainCalibration));
 stats.hf_freqs_hz            = hf_freqs_used;
@@ -279,67 +333,20 @@ corr_elecs  = [];
 valid_row   = isfinite(vi_raw) & isfinite(vi_mad_ref) & isfinite(vh_ref);
 
 if opts.AutoPruneElectrodes
-    % Step 5a (Pre-step): Detect obviously open-circuit (railed) or shorted/dead electrodes
-    % from surviving hardware compliance/sense amplitudes (excluding already-known hw_excl).
-    [open_elecs, short_elecs, valid_hw_row] = detect_open_and_shorted_electrodes( ...
-        vi_raw, vi_data, vh_ref, elecs, n_elecs, unique([manual_bad, hw_excl]));
+    % Step 5a (Pre-step): Explicit RefMaxThresholdV open-electrode check + full open/shorted detection
+    init_bad = unique([manual_bad, hw_excl]);
+    ref_thr = double(opts.RefMaxThresholdV);
+    [hi_ref_elecs, ok_ref_row] = find_high_ref_electrodes(vi_data, elecs, n_elecs, ref_thr);
+    valid_row = valid_row & ok_ref_row;
+    [det_open_elecs, short_elecs, valid_hw_row] = detect_open_and_shorted_electrodes( ...
+        vi_raw, vi_data, vh_ref, elecs, n_elecs, unique([init_bad, hi_ref_elecs]), ref_thr);
+    open_elecs = unique([hi_ref_elecs, det_open_elecs]);
+    if isempty(open_elecs); open_elecs = []; end
     valid_row = valid_row & valid_hw_row;
 
     % Step 5b: Iterative correlation pruning strictly on channels free of hw_excl/open/shorted electrodes
-    cur_bad = unique([manual_bad, hw_excl, open_elecs, short_elecs]);
-    while true
-        m_cur = valid_row & ~any(ismember(elecs, cur_bad), 2);
-        if sum(m_cur) < 10
-            break;
-        end
-        med_vh_c = max(1e-12, median(abs(vh_ref(m_cur))));
-        sig_c = m_cur & (abs(vh_ref) > 0.20 * med_vh_c);
-        if sum(sig_c) >= 10
-            g0 = median(vi_raw(sig_c) ./ vh_ref(sig_c));
-        else
-            g0 = (vi_raw(m_cur)' * vh_ref(m_cur)) / max(1e-30, vh_ref(m_cur)' * vh_ref(m_cur));
-        end
-        if ~isfinite(g0) || abs(g0) < 1e-30
-            g0 = (vi_raw(m_cur)' * vh_ref(m_cur)) / max(1e-30, vh_ref(m_cur)' * vh_ref(m_cur));
-        end
-        if abs(g0) < 1e-30; g0 = 1.0; end
-
-        res_c = abs(vi_raw / g0 - vh_ref) / med_vh_c;
-        r_cur = res_c(m_cur);
-        mad_c = max(1e-12, 1.4826 * median(abs(r_cur - median(r_cur))));
-        is_out = m_cur & (res_c > 5.0 * mad_c);
-
-        worst_e = 0;
-        worst_nout = -1;
-        worst_corr = 2.0;
-        for e = 1:n_elecs
-            if ismember(e, cur_bad); continue; end
-            em = m_cur & any(elecs == e, 2);
-            if sum(em) >= 5
-                C = corrcoef(vh_ref(em), vi_raw(em) / g0);
-                ce = C(1, 2);
-                if isnan(ce) || ce < 0.50
-                    nout = sum(is_out & em);
-                    ce_cmp = ce;
-                    if isnan(ce_cmp); ce_cmp = -2.0; end
-                    if (nout > worst_nout) || (nout == worst_nout && ce_cmp < worst_corr)
-                        worst_nout = nout;
-                        worst_corr = ce_cmp;
-                        worst_e = e;
-                    end
-                end
-            end
-        end
-
-        if worst_e == 0
-            break;
-        end
-        corr_elecs(end+1) = worst_e; %#ok<AGROW>
-        cur_bad = unique([cur_bad, worst_e]);
-    end
-    corr_elecs = sort(unique(corr_elecs));
-    if isempty(corr_elecs); corr_elecs = []; end
-    bad_elecs = cur_bad;
+    cur_bad_init = unique([init_bad, open_elecs, short_elecs]);
+    [corr_elecs, bad_elecs] = prune_low_corr_electrodes(vi_raw, vh_ref, elecs, n_elecs, valid_row, cur_bad_init);
 else
     bad_elecs = unique([manual_bad, hw_excl]);
 end
@@ -366,7 +373,105 @@ else
 end
 end
 
-function [open_elecs, short_elecs, valid_hw_row] = detect_open_and_shorted_electrodes(vi_raw, vi_data, vh_ref, elecs, n_elecs, init_bad)
+function [corr_elecs, bad_elecs] = prune_low_corr_electrodes(v_raw, vh_ref, elecs, n_elecs, valid_row, init_bad)
+% PRUNE_LOW_CORR_ELECTRODES Iteratively remove electrodes whose channels correlate < 0.50 with vh_ref.
+corr_elecs = [];
+cur_bad = unique(init_bad(:)');
+while true
+    m_cur = valid_row & ~any(ismember(elecs, cur_bad), 2);
+    if sum(m_cur) < 10
+        break;
+    end
+    med_vh_c = max(1e-12, median(abs(vh_ref(m_cur))));
+    sig_c = m_cur & (abs(vh_ref) > 0.20 * med_vh_c);
+    if sum(sig_c) >= 10
+        g0 = median(v_raw(sig_c) ./ vh_ref(sig_c));
+    else
+        g0 = (v_raw(m_cur)' * vh_ref(m_cur)) / max(1e-30, vh_ref(m_cur)' * vh_ref(m_cur));
+    end
+    if ~isfinite(g0) || abs(g0) < 1e-30
+        g0 = (v_raw(m_cur)' * vh_ref(m_cur)) / max(1e-30, vh_ref(m_cur)' * vh_ref(m_cur));
+    end
+    if abs(g0) < 1e-30; g0 = 1.0; end
+
+    res_c = abs(v_raw / g0 - vh_ref) / med_vh_c;
+    r_cur = res_c(m_cur);
+    mad_c = max(1e-12, 1.4826 * median(abs(r_cur - median(r_cur))));
+    is_out = m_cur & (res_c > 5.0 * mad_c);
+
+    worst_e = 0;
+    worst_nout = -1;
+    worst_corr = 2.0;
+    for e = 1:n_elecs
+        if ismember(e, cur_bad); continue; end
+        em = m_cur & any(elecs == e, 2);
+        if sum(em) >= 5
+            C = corrcoef(vh_ref(em), v_raw(em) / g0);
+            ce = C(1, 2);
+            if isnan(ce) || ce < 0.50
+                nout = sum(is_out & em);
+                ce_cmp = ce;
+                if isnan(ce_cmp); ce_cmp = -2.0; end
+                if (nout > worst_nout) || (nout == worst_nout && ce_cmp < worst_corr)
+                    worst_nout = nout;
+                    worst_corr = ce_cmp;
+                    worst_e = e;
+                end
+            end
+        end
+    end
+
+    if worst_e == 0
+        break;
+    end
+    corr_elecs(end+1) = worst_e; %#ok<AGROW>
+    cur_bad = unique([cur_bad, worst_e]);
+end
+corr_elecs = sort(unique(corr_elecs));
+if isempty(corr_elecs); corr_elecs = []; end
+bad_elecs = cur_bad;
+if isempty(bad_elecs); bad_elecs = []; end
+end
+
+function [bad_elecs, valid_row] = find_high_ref_electrodes(mdata, elecs, n_elecs, ref_thr)
+% FIND_HIGH_REF_ELECTRODES Flag electrodes whose median drive RMS reference exceeds ref_thr (V),
+% and return a logical row mask excluding any individual row with ref > ref_thr.
+n_rows = size(elecs, 1);
+bad_elecs = [];
+valid_row = true(n_rows, 1);
+
+if ~isfield(mdata, 'ref') || isempty(mdata.ref)
+    return;
+end
+ref_mat = double(mdata.ref);
+if size(ref_mat, 1) ~= n_rows
+    return;
+end
+
+if isfield(mdata, 'freqs') && any(mdata.freqs >= 2000)
+    fk = min(find(mdata.freqs >= 2000, 1, 'last'), size(ref_mat, 2));
+else
+    fk = size(ref_mat, 2);
+end
+ref_vec = ref_mat(:, fk);
+if ~any(isfinite(ref_vec) & ref_vec > 0)
+    return;
+end
+
+bad_flag = false(n_elecs, 1);
+for e = 1:n_elecs
+    de = ((elecs(:,1) == e) | (elecs(:,2) == e)) & isfinite(ref_vec);
+    if any(de) && median(ref_vec(de)) > ref_thr
+        bad_flag(e) = true;
+    end
+end
+bad_elecs = find(bad_flag)';
+if isempty(bad_elecs); bad_elecs = []; end
+
+valid_row = isfinite(ref_vec) & (ref_vec <= ref_thr);
+end
+
+function [open_elecs, short_elecs, valid_hw_row] = detect_open_and_shorted_electrodes(vi_raw, vi_data, vh_ref, elecs, n_elecs, init_bad, ref_thr)
 % DETECT_OPEN_AND_SHORTED_ELECTRODES Pre-step to flag obviously open-circuit (railed)
 % or shorted/dead electrodes before computing global gain or per-electrode correlations.
 n_rows = size(elecs, 1);
@@ -375,6 +480,9 @@ bad_short = false(n_elecs, 1);
 valid_hw_row = true(n_rows, 1);
 if nargin < 6 || isempty(init_bad)
     init_bad = [];
+end
+if nargin < 7 || isempty(ref_thr) || ~isfinite(ref_thr)
+    ref_thr = 2.0;
 end
 
 has_ref_field = isfield(vi_data, 'ref') && ~isempty(vi_data.ref);
@@ -417,7 +525,7 @@ if has_real_ref
 
     valid_dmin = sort(drv_min(has_drv & isfinite(drv_min) & drv_min > 0));
     if ~isempty(valid_dmin)
-        non_rail = valid_dmin(valid_dmin < 0.85);
+        non_rail = valid_dmin(valid_dmin < ref_thr);
         if numel(non_rail) >= 4
             ref_base = median(non_rail);
         else
@@ -427,7 +535,7 @@ if has_real_ref
 
         short_thr = 0.15 * ref_base;
 
-        bad_open = bad_open | (has_drv & ((drv_min >= 0.85) | (drv_min > 10.0 * ref_base)));
+        bad_open = bad_open | (has_drv & ((drv_min >= ref_thr) | (drv_min > 10.0 * ref_base)));
         bad_short = bad_short | (has_drv & ((drv_min <= 1e-4) | (drv_max < short_thr)));
 
         short_pair_rows = isfinite(ref_vec) & (ref_vec >= 0) & (ref_vec < short_thr) & ...
@@ -439,7 +547,7 @@ if has_real_ref
         end
 
         valid_hw_row = isfinite(ref_vec) & (ref_vec >= short_thr) & ...
-                       (ref_vec < 0.85 | ref_vec <= 10.0 * ref_base);
+                       (ref_vec < ref_thr | ref_vec <= 10.0 * ref_base);
     end
 end
 
@@ -459,7 +567,7 @@ if has_amp_field && sum(valid_drv) >= 10
         if sum(me) >= 3
             if med_amp_valid > 0 && max(amp_vec(me)) < 1e-3 * med_amp_valid
                 bad_short(e) = true;
-            elseif has_real_ref && median(amp_vec(me)) >= 0.85
+            elseif has_real_ref && median(amp_vec(me)) >= ref_thr
                 bad_open(e) = true;
             end
         end
@@ -592,6 +700,100 @@ Jw = bsxfun(@times, J_hom(mask, :), sqrt(w_fd));
 fd_support = max(0, -imgr_fd.elem_data);
 fd_support(d_bdry <= 0.45) = 0;
 if max(fd_support) > 0; fd_support = fd_support / max(fd_support); end
+end
+
+function eps_out = reconstruct_difference_permittivity(vh_data, vi_data, vh_ref, J_hom, fmdl, mask, d_bdry, d_elec, sigma_bkg, opts)
+% RECONSTRUCT_DIFFERENCE_PERMITTIVITY Per-channel reference phase de-rotation + complex dual permittivity solve.
+kf = size(vi_data.amp, 2);
+if isfield(vi_data, 'freqs') && ~isempty(vi_data.freqs)
+    if ~isempty(opts.PermittivityFreqHz)
+        [~, kf] = min(abs(vi_data.freqs - opts.PermittivityFreqHz));
+    elseif ~isempty(opts.FreqHz)
+        [~, kf] = min(abs(vi_data.freqs - opts.FreqHz));
+    elseif any(vi_data.freqs >= 2000)
+        kf = find(vi_data.freqs >= 2000, 1, 'last');
+    end
+end
+kf = min(max(1, kf), size(vi_data.amp, 2));
+freq_hz = double(vi_data.freqs(kf));
+
+if isfield(vh_data, 'ref') && ~isempty(vh_data.ref) && any(vh_data.ref(:, kf) > 0)
+    ref_h = max(1e-12, double(vh_data.ref(:, kf)));
+else
+    ref_h = 1.0;
+end
+if isfield(vi_data, 'ref') && ~isempty(vi_data.ref) && any(vi_data.ref(:, kf) > 0)
+    ref_i = max(1e-12, double(vi_data.ref(:, kf)));
+else
+    ref_i = 1.0;
+end
+
+vh_c = (double(vh_data.amp(:, kf)) ./ ref_h) .* exp(1i * deg2rad(double(vh_data.phase_diff(:, kf))));
+vi_c = (double(vi_data.amp(:, kf)) ./ ref_i) .* exp(1i * deg2rad(double(vi_data.phase_diff(:, kf))));
+
+pol_g = sign(real(vh_c(mask)' * vh_ref(mask)));
+if pol_g == 0; pol_g = 1.0; end
+sgn_ref = pol_g * sign(vh_ref);
+sgn_ref(sgn_ref == 0) = 1.0;
+
+skew_before_deg = sqrt(mean(rad2deg(angle(vh_c(mask) .* sgn_ref(mask))).^2));
+
+% De-rotate each channel by its measured homogeneous hardware phase transfer function e^{i*psi_m}
+u_rot = ones(size(vh_c));
+nz = abs(vh_c) > 1e-15;
+u_rot(nz) = (vh_c(nz) .* sgn_ref(nz)) ./ abs(vh_c(nz));
+
+vh_derot = vh_c ./ u_rot;
+vi_derot = vi_c ./ u_rot;
+
+if opts.CalibrateGain
+    gc_h = (real(vh_derot(mask))' * vh_ref(mask)) / max(1e-30, vh_ref(mask)' * vh_ref(mask));
+    if abs(gc_h) < 1e-30; gc_h = 1.0; end
+    gc_i = (real(vi_derot(mask))' * vh_ref(mask)) / max(1e-30, vh_ref(mask)' * vh_ref(mask));
+    if abs(gc_i) < 1e-30; gc_i = 1.0; end
+else
+    gc_h = 1.0;
+    gc_i = 1.0;
+end
+vh_cal_c = vh_derot / gc_h;
+vi_cal_c = vi_derot / gc_i;
+
+sgn_vh = sign(vh_ref(mask)); sgn_vh(sgn_vh == 0) = 1.0;
+skew_after_deg = sqrt(mean(rad2deg(angle(vh_cal_c(mask) .* sgn_vh)).^2));
+
+eps0 = 8.854187817e-12;
+omega = 2 * pi * freq_hz;
+gamma_bkg = sigma_bkg + 1i * omega * eps0 * opts.BackgroundEpsR;
+c_scale = sigma_bkg / gamma_bkg;
+
+J_m = J_hom(mask, :);
+col_norms = max(sum(J_m.^2, 1)', 1e-14);
+if strcmpi(opts.Prior, 'noser')
+    d0_base = col_norms .^ opts.NoserExponent;
+else
+    d0_base = ones(size(J_m, 2), 1);
+end
+shell_w = 1.0 + 2.5 * exp(-(d_bdry / 0.45).^2) + 1.5 * exp(-(d_elec / 0.55).^2);
+d0_eps = d0_base .* shell_w;
+
+imgr_c0 = forearm_complex_fast_solver(vh_cal_c(mask), vi_cal_c(mask), J_m, fmdl, ...
+    struct('freq', freq_hz, 'hp', opts.Hyperparameter, 'noser_exponent', opts.NoserExponent, ...
+           'c_scale', c_scale, 'd0_cache', d0_eps));
+
+rf_im = abs(imag(vi_cal_c(mask) - vh_cal_c(mask)) - imag(c_scale * (J_m * imgr_c0.delta_gamma)));
+med_vh = max(1e-12, median(abs(vh_ref(mask))));
+sm = max(1e-6 * med_vh, 1.4826 * median(rf_im));
+w_huber = min(1.0, (2.0 * sm) ./ max(rf_im, 1e-15));
+w_huber = w_huber / max(1e-12, mean(w_huber));
+
+[imgr_eps, ~, ~] = forearm_complex_fast_solver(vh_cal_c(mask), vi_cal_c(mask), J_m, fmdl, ...
+    struct('freq', freq_hz, 'hp', opts.Hyperparameter, 'noser_exponent', opts.NoserExponent, ...
+           'c_scale', c_scale, 'd0_cache', d0_eps, 'weights', w_huber));
+
+eps_out = struct('active', true, 'freq_hz', freq_hz, ...
+    'delta_eps_r', imgr_eps.delta_eps_r, 'delta_eps', imgr_eps.delta_eps, ...
+    'img_eps', imgr_eps.img_eps, 'skew_before_deg', skew_before_deg, ...
+    'skew_after_deg', skew_after_deg);
 end
 
 function eps_out = reconstruct_deskewed_permittivity(vi_data, vh_ref, J_hom, fmdl, elecs, mask, d_bdry, d_elec, n_elecs)

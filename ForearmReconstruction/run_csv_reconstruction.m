@@ -22,11 +22,11 @@ eidors_cache('off', 'calc_jacobian');
 
 %% Specify Input Measurement CSVs & Electrode Config CSV
 % Replace vh_csv / vi_csv with paths to real hardware data.csv files when reconstructing real measurements.
-cfg_csv = fullfile(curr_dir, 'configs', 'config_4x16_interleaved_renumbered.csv');
-pat_csv = fullfile(curr_dir, 'patterns', 'pattern_4x16_interleaved_renumbered.csv');
+cfg_csv = fullfile(curr_dir, 'configs', 'config_hcp_rhombic_lattice_shifted_renumbered.csv');
+pat_csv = fullfile(curr_dir, 'patterns', 'pattern_c9_comb_diag_diam_renumbered.csv');
 
-vh_csv = '';%fullfile(curr_dir, '..', 'measurements', 'sim', 'data_h.csv');
-vi_csv = fullfile(curr_dir, '..', 'MeasurementData', 'newbaseline250kfs', 'data.csv');
+vh_csv = fullfile(curr_dir, '..', 'MeasurementData', 'Gloop_(in)homo', 'h', '20261221_162658', 'data.csv');
+vi_csv = fullfile(curr_dir, '..', 'MeasurementData', 'Gloop_(in)homo', 'i', '20261222_111528', 'data.csv');
 
 freqs_sim = [473.02, 1022.34, 4974.37, 9979.25];%[73, 207, 5013, 10355];
 
@@ -77,6 +77,7 @@ fprintf('\nReconstructing from CSV files:\n  Config:        %s\n  Pattern:      
     'BackgroundSigma', 0.140, ...
     'MultiFreqHFAvg', true, ...
     'AutoPruneElectrodes', true, ... %false, ...
+    'RefMaxThresholdV', 2.0, ...
     'GainCalibration', 'loggain64', ... %'global', ...
     'ReconMethod', 'robust_tv_gn', ...
     'ShellThicknessCm', 0.35, ...
@@ -136,7 +137,7 @@ if isfield(stats, 'rec_im_before') && isfield(stats, 'rec_im_after')
 end
 
 %% Render Session Figures & Evaluate Phantom Metrics
-out_fig_dir = fullfile(curr_dir, 'measurements', 'baseline250kfs', 'figures');
+out_fig_dir = fullfile(curr_dir, 'measurements', 'homogloop_vs_inhomogloop', 'figures');
 [~, imgI_gt, ~] = forearm_simulate_bones(fmdl);
 if isfield(stats, 'gain_calibrated'); gain_cal = stats.gain_calibrated; else; gain_cal = 1.0; end
 metrics = analyze_phantom_recon(fmdl, imgr, vh_data.meas, vi_data.meas, 'Gain', gain_cal);
